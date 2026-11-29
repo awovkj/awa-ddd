@@ -1,15 +1,13 @@
 """Versioned, offline exchanges with dsh-purge; external claims never become proof."""
 from __future__ import annotations
 
-import base64
 from copy import deepcopy
 import hashlib
-import json
 import re
 from urllib.parse import urlsplit, urlunsplit
 
 from .store import EngineError, canonical, now
-from .scope import normalize_url, require_scope
+from .scope import require_scope
 
 SCHEMA = "dsh-purge-awa/v1"
 MAX_EXCHANGE = 2 * 1024 * 1024
@@ -249,82 +247,9 @@ def _decision(project, decision, category=None, link=None):
 
 
 def _v2_machine(project, finding):
-    """Recheck frozen recipe, each exact request and the oracle without execution."""
-    from .domain.repository import Repository
-    from .domain.test_recipe import assert_current, render
-    from .engine import verify_current_evidence
-    from .execution.test_runner import context, _evidence_value, _eval_from_results
-    repository = Repository(project, read_only=True)
-    run = repository.get("run", finding["run_id"])
-    recipe = repository.get("recipe", run["recipe_id"])
-    campaign = repository.get("campaign", run["campaign_id"])
-    if run.get("status") not in {"evaluated", "published"} or run.get("hypothesis_id") != finding.get("hypothesis_id") \
-            or run.get("recipe_spec_hash") != recipe.get("spec_hash") or finding.get("decision_id") != run["id"]:
-        raise EngineError("finding_proof_current", "V2 finding does not bind a current managed run and frozen recipe")
-    assert_current(recipe, context(project, campaign, recipe))
-    operation = project.get("operation", recipe["bindings"]["operation_id"])
-    input_binding = (recipe.get("bindings", {}).get("consumer_context") or {}).get("input")
-    if isinstance(input_binding, dict):
-        bound_input = next((entry for entry in operation.get("inputs", [])
-                            if entry.get("location") == input_binding.get("location")
-                            and entry.get("selector", entry.get("name")) == input_binding.get("selector", input_binding.get("name"))
-                            and entry.get("schema_branch") == input_binding.get("schema_branch")), None)
-        if bound_input is None or canonical(bound_input) != canonical(input_binding):
-            raise EngineError("input_binding", "V2 frozen input or consumer contract has changed")
-    executable = render(recipe, {})
-    groups = executable.get("control_groups") or recipe.get("control_groups", [])
-    controls = groups[0].get("controls", []) if groups else []
-    ids = run.get("evidence_ids") or []
-    if len(ids) != len(controls) or not set(finding.get("evidence_ids") or []).issubset(set(ids)):
-        raise EngineError("evidence_binding", "V2 finding needs every exact control observation")
-    results = []
-    for control, identity in zip(controls, ids):
-        meta, artifact = verify_current_evidence(project, identity)
-        session_binding = recipe.get("bindings", {}).get("session") or {}
-        resource_binding = recipe.get("bindings", {}).get("resource") or {}
-        if meta.get("session_id") != session_binding.get("session_id") \
-                or meta.get("session_generation") != session_binding.get("generation") \
-                or meta.get("actor_id") != session_binding.get("actor_id") \
-                or meta.get("resource_id") != resource_binding.get("resource_id"):
-            raise EngineError("control_identity", "V2 evidence belongs to another recipe identity or resource")
-        request = control.get("request", {})
-        actual_request = artifact.get("request", {})
-        expected_body = request.get("body")
-        if "body_base64" in request:
-            raw_body = base64.b64decode(request["body_base64"], validate=True)
-        elif isinstance(expected_body, (dict, list)):
-            raw_body = json.dumps(expected_body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
-        else:
-            raw_body = expected_body.encode("utf-8") if isinstance(expected_body, str) else b""
-        if meta.get("operation_id") != recipe["bindings"]["operation_id"] \
-                or normalize_url(actual_request["url"]) != normalize_url(request["url"]) \
-                or actual_request.get("method") != str(request.get("method")).upper() \
-                or base64.b64decode(actual_request.get("body_base64", ""), validate=True) != raw_body:
-            raise EngineError("control_request", "V2 evidence no longer matches its frozen control request")
-        actual_headers = actual_request.get("headers", {})
-        from .transport import headers_map
-        expected_headers = headers_map(request.get("headers") or {})
-        if session_binding:
-            expected_headers = {**project.get("session", session_binding["session_id"])["headers"], **expected_headers}
-        if isinstance(expected_body, (dict, list)):
-            expected_headers.setdefault("content-type", "application/json")
-        if operation.get("content_type"):
-            expected_headers.setdefault("content-type", operation["content_type"])
-        if actual_headers != expected_headers:
-            raise EngineError("control_request", "V2 evidence headers differ from the frozen control")
-        selector = control.get("expected", {}).get("selector", "body")
-        actual = _evidence_value(project, identity, selector)
-        expected = control.get("expected", {}).get("value")
-        results.append((control, {"evidence_id": identity, "actual": actual,
-                                  "matched": str(actual).strip() == str(expected).strip() if expected is not None else None}))
-    evaluation = _eval_from_results(recipe, results)
-    if evaluation.get("outcome") != "supported" or not evaluation.get("finding_allowed") \
-            or canonical(evaluation) != canonical(run.get("evaluation")):
-        raise EngineError("finding_proof", "V2 oracle re-evaluation did not reproduce the stored positive proof")
-    return {"decision_id": run["id"], "outcome": "confirmed", "mode": "machine", "proof_mode": "machine",
-            "oracle_type": recipe.get("oracle", {}).get("type"), "category": finding.get("category"),
-            "evidence_ids": ids, "evidence_hashes": _evidence_metadata(project, ids),
-            "current": True, "validated": True, "usable_for_confirmation": True}
+    """Use the exact shared strict verifier; never maintain a weaker exchange copy."""
+    from .execution.proof_verifier import verify_finding
+    return verify_finding(project, finding)
 
 
 def export_exchange(project, args):

@@ -2378,6 +2378,15 @@ def _schemas():
         "missing_terms": _Many(_TEXT), "outcome": _nullable(_TEXT),
         "planned_requests": _COUNT, "planned_writes": _COUNT, "remote_may_continue": _BOOL,
         "session_id": _nullable(_handle("session")), "unknown_fields": _Many(_TEXT),
+        "unsupported_fields": _Many(_TEXT), "supported_fields": _Many(_TEXT),
+        "scope_changed": _BOOL,
+        "excluded_by_directive": _BOOL, "directive_id": _TEXT, "manifest_id": _TEXT,
+        "discovery_epoch": _COUNT, "job_id": _TEXT, "profile_id": _TEXT,
+        "provider": _TEXT, "namespace": _TEXT, "instance": _TEXT,
+        "path": _TEXT, "signature": _TEXT, "existing_artifact_id": _TEXT,
+        "capture_required": _BOOL, "requested_mutation": _TEXT, "system_mutations": _COUNT,
+        "remote_task_id": _TEXT, "technique_id": _TEXT, "pack_id": _TEXT,
+        "pack_version": _TEXT, "pack_digest": _TEXT,
         "validation_stage": _enum("multipart_framing")})
     error = _Closed({
         "code": _enum(*_ERROR_CODES), "message": _TEXT,
@@ -2763,7 +2772,10 @@ OFFLINE_MUTATIONS = frozenset({"project.update", "project.import_pentest", "surf
     "surface.declare_consumer", "identity.actor", "identity.session", "identity.resource", "browser.import_mcp", "page.register",
     "page.adopt", "page.function", "page.mark", "plan.build", "plan.disposition", "plan.checkpoint", "plan.review", "plan.finalize",
     "candidate.link", "candidate.dismiss", "candidate.reopen", "run.recover", "assessment.evaluate", "finding.record", "finding.bind", "finding.update",
-    "integration.import", "tool.tscanplus_ingest"})
+    "integration.import", "tool.tscanplus_ingest", "plan.review_batch", "engagement.directive",
+    "recon.manifest", "provider.job_prepare", "provider.job_run", "provider.job_reconcile",
+    "transport.preflight", "transport.capture", "environment_probe", "environment_connect",
+    "environment_verify", "environment_disconnect"})
 
 
 def _persisted_run(project, action, args, previous, result=None, error=None, *, claimed=()):

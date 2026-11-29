@@ -136,6 +136,38 @@ def profile(oracle_type):
     return dict(PROFILES[oracle_type])
 
 
+SEVERITY_ORDER = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+def severity_cap(oracle_type, technique_spec=None):
+    """Resolve the most restrictive current oracle/TechniqueSpec severity cap.
+
+    TechniquePack integration is optional for legacy recipes.  When present, its
+    cap may tighten but never widen the built-in oracle proof boundary.
+    """
+    caps = [profile(oracle_type).get("severity_cap")]
+    if technique_spec is not None:
+        if not isinstance(technique_spec, dict):
+            raise EngineError("v2_severity_cap", "TechniqueSpec must be an object")
+        caps.append(technique_spec.get("severity_cap"))
+    for cap in caps:
+        if cap is not None and cap not in SEVERITY_ORDER:
+            raise EngineError("v2_severity_cap", "Unknown Finding severity cap")
+    present = [cap for cap in caps if cap is not None]
+    return min(present, key=SEVERITY_ORDER.__getitem__) if present else None
+
+
+def cap_severity(severity, cap):
+    """Clamp a family default without ever exceeding the active proof cap."""
+    if severity not in SEVERITY_ORDER:
+        raise EngineError("v2_severity_cap", "Unknown Finding severity")
+    if cap is None:
+        return severity
+    if cap not in SEVERITY_ORDER:
+        raise EngineError("v2_severity_cap", "Unknown Finding severity cap")
+    return severity if SEVERITY_ORDER[severity] <= SEVERITY_ORDER[cap] else cap
+
+
 def _value(observations, key):
     return observations.get(key)
 
@@ -175,10 +207,20 @@ def evaluate(oracle_type, observations, controls=None):
         forbidden = observations.get("forbidden_role_result")
         anonymous = observations.get("anonymous_result")
         denied = {"denied", "forbidden", "unauthorized", "not_found", 401, 403, 404}
+        if observations.get("server_role_evidence") is False:
+            return _result("inconclusive", False,
+                           ["Two distinct server-verified principals are required."])
+        if observations.get("same_operation_resource") is False:
+            return _result("inconclusive", False,
+                           ["The controls did not bind one operation and one immutable resource."])
         if allowed not in denied and forbidden in denied and anonymous in denied:
             return _result("refuted", False, ["Forbidden and anonymous principals were denied."])
         if allowed not in denied and forbidden not in denied:
-            return _result("supported", True, ["Forbidden principal accessed the same operation/resource."])
+            if observations.get("protected_data_equal") is False:
+                return _result("inconclusive", False,
+                               ["The forbidden response did not expose the same protected data; a 200 shell is not authorization proof."])
+            return _result("supported", True,
+                           ["Forbidden principal accessed the same operation/resource and protected data."])
         return _result("inconclusive", False, ["Role outcomes do not discriminate access policy."])
     if oracle_type == "unexpected_expression_evaluation":
         if any(observations.get(key) in {"reflected", True} for key in ("reflection", "attack_reflected")):

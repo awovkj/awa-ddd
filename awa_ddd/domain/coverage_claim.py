@@ -70,14 +70,17 @@ def consumer(*, inputs, declared):
 
 def hypothesis(*, total, applicable, tested, dispositioned, outcomes):
     tested = min(tested, applicable)
+    outcomes = dict(outcomes or {})
     status = "covered" if applicable and tested == applicable else "partial" if tested else "gap"
     claim = make_claim(dimension="hypothesis", scope="current_hypotheses", numerator=tested,
                        denominator=applicable, status=status,
-                       dependency={"outcomes": dict(outcomes or {}), "total_including_na": total},
+                       dependency={"outcomes": outcomes, "total_including_na": total},
                        notes=["Numerator is actual test coverage; disposition_rate is reported separately and blocked/inconclusive do not equal tested."])
     claim["dispositioned"] = dispositioned
     claim["disposition_rate"] = round(dispositioned / total, 6) if total else None
     claim["tested_coverage"] = round(tested / applicable, 6) if applicable else None
+    claim["inconclusive"] = int(outcomes.get("inconclusive", 0))
+    claim["remaining"] = max(applicable - tested, 0)
     return claim
 
 

@@ -12,6 +12,7 @@ import re
 from urllib.parse import quote
 
 from .common import clone, digest, enum, fail, integer, mapping, optional_text, sequence, stable_id, string_list, text, utc_now
+from .technique import technique_binding, validate_pack
 
 PROVIDERS = {"http", "browser", "scenario", "external"}
 EFFECTS = {"read_only", "test_resource_write"}
@@ -19,14 +20,14 @@ ORACLE_TYPES = {
     "baseline", "authorization", "semantic_negative", "state_invariant", "state_transition",
     "extraction", "error_channel", "sql_metadata", "expression_evaluation",
     "parser_identification", "unexpected_expression_evaluation", "unsafe_type_instantiation",
-    "bounded_side_effect", "upload_path_escape", "browser_runtime", "race", "token_lifecycle",
+    "bounded_side_effect", "upload_path_escape", "upload_content_execution", "browser_runtime", "race", "token_lifecycle",
 }
 PROOF_SCOPES = {
     "baseline_observation", "authorization_boundary", "semantic_refutation",
     "state_invariant_observation", "state_transition", "extraction_observation",
     "error_channel_observation", "sql_metadata_observation", "parser_identification",
     "unexpected_expression_evaluation", "unsafe_type_instantiation", "bounded_side_effect",
-    "upload_path_escape", "browser_runtime_xss", "race_condition", "token_lifecycle",
+    "upload_path_escape", "upload_content_execution", "browser_runtime_xss", "race_condition", "token_lifecycle",
 }
 CONTROL_ROLES = ("normal", "attack", "negative")
 VARIABLE_RE = re.compile(r"\{\{([a-z][a-z0-9_]{0,63})\}\}")
@@ -34,7 +35,7 @@ VARIABLE_RE = re.compile(r"\{\{([a-z][a-z0-9_]{0,63})\}\}")
 
 def new_recipe(*, hypothesis, provider, bindings, control_groups, oracle, steps, limits,
                variables=None, private_manifest=None, created_by="engine", revision=1,
-               campaign_id=None, universe_id=None):
+               campaign_id=None, universe_id=None, technique_pack=None):
     """Create a frozen recipe.  The caller cannot pass a precomputed spec_hash."""
     if campaign_id is None:
         campaign_id = hypothesis.get("campaign_id")
@@ -143,6 +144,39 @@ def new_recipe(*, hypothesis, provider, bindings, control_groups, oracle, steps,
     if not private:
         private = {"control_groups": clone(groups), "bindings": clone(bindings), "oracle": clone(oracle)}
     _validate_variable_placement(variables, private)
+    technique_id = hypothesis.get("technique_id") or "legacy." + str(hypothesis.get("security_property"))
+    is_legacy = not technique_pack and not hypothesis.get("pack_id") \
+                and str(technique_id).startswith("legacy.")
+    compiled_technique = None
+    if technique_pack is not None:
+        pack = validate_pack(technique_pack, loadable=True)
+        spec_row = next((row for row in pack["techniques"]
+                         if row["technique_id"] == technique_id), None)
+        if spec_row is None:
+            fail("v2_oracle", "The reviewed pack does not contain the hypothesis technique")
+        if spec_row["family"] != hypothesis.get("family") \
+                or spec_row["security_property"] != hypothesis.get("security_property"):
+            fail("v2_recipe_hypothesis", "TechniqueSpec family/property does not match the Hypothesis")
+        if provider.get("profile") not in spec_row["provider_profiles"]:
+            fail("v2_recipe_controls", "The selected provider profile is not declared by the TechniqueSpec")
+        if oracle.get("type") != spec_row["oracle"]["type"] \
+                or oracle.get("version", "1") != spec_row["oracle"]["version"] \
+                or oracle.get("proof_scope") != spec_row["proof_scope"]:
+            fail("v2_oracle", "Recipe oracle/version/proof scope differs from the reviewed TechniqueSpec")
+        if hypothesis.get("pack_id") not in {None, pack["pack_id"]} \
+                or hypothesis.get("pack_version") not in {None, pack["version"]} \
+                or hypothesis.get("pack_digest") not in {None, pack["digest"]}:
+            fail("v2_recipe_stale", "Hypothesis and Recipe TechniquePack bindings differ")
+        compiled_technique = technique_binding(pack, spec_row)
+        is_legacy = False
+    elif not is_legacy:
+        compiled_technique = {
+            "technique_id": technique_id,
+            "pack_id": hypothesis.get("pack_id"),
+            "pack_version": hypothesis.get("pack_version"),
+            "pack_digest": hypothesis.get("pack_digest"),
+            "technique_digest": None,
+        }
     spec = {
         "hypothesis_id": hypothesis["id"],
         "revision": integer(revision, "revision", minimum=1, maximum=100000),
@@ -155,15 +189,21 @@ def new_recipe(*, hypothesis, provider, bindings, control_groups, oracle, steps,
         "limits": clone(limits),
         "variables": clone(variables),
         "private": clone(private),
-        "rule_version": "2.0",
+        "rule_version": "2.0" if is_legacy else "3.0",
         "created_by": text(created_by, "created_by", maximum=64),
     }
+    if compiled_technique is not None:
+        # Schema 3 binds pack bytes and the exact TechniqueSpec in addition to
+        # the already frozen provider, oracle, controls and operation bindings.
+        spec["technique"] = clone(compiled_technique)
     spec_hash = digest(spec)
     public_spec = {key: spec[key] for key in ("hypothesis_id", "revision", "provider", "bindings",
                                               "control_groups", "oracle", "steps", "limits",
                                               "variables", "rule_version")}
+    if compiled_technique is not None:
+        public_spec["technique"] = clone(compiled_technique)
     recipe = {
-        "schema": 2,
+        "schema": 2 if is_legacy else 3,
         "id": stable_id("REC", {
             "campaign_id": campaign_id,
             "universe_id": universe_id,
@@ -174,6 +214,12 @@ def new_recipe(*, hypothesis, provider, bindings, control_groups, oracle, steps,
         "universe_id": universe_id,
         "hypothesis_id": hypothesis["id"],
         "family": hypothesis.get("family"),
+        "security_property": hypothesis.get("security_property"),
+        "technique_id": technique_id,
+        "pack_id": (compiled_technique or {}).get("pack_id"),
+        "pack_version": (compiled_technique or {}).get("pack_version"),
+        "pack_digest": (compiled_technique or {}).get("pack_digest"),
+        "technique_digest": (compiled_technique or {}).get("technique_digest"),
         "revision": spec["revision"],
         "spec_hash": spec_hash,
         "public_hash": digest(public_spec),
@@ -333,6 +379,11 @@ def public_view(recipe, *, max_bytes=16384):
         "universe_id": recipe.get("universe_id"),
         "hypothesis_id": recipe["hypothesis_id"],
         "family": recipe.get("family"),
+        "security_property": recipe.get("security_property"),
+        "technique_id": recipe.get("technique_id") or "legacy." + str(recipe.get("security_property") or "property"),
+        "pack_id": recipe.get("pack_id"),
+        "pack_version": recipe.get("pack_version"),
+        "pack_digest": recipe.get("pack_digest"),
         "revision": recipe.get("revision"),
         "spec_hash": recipe.get("public_hash"),
         "provider": dict(recipe.get("provider", {})),

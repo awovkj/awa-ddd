@@ -119,16 +119,21 @@ def candidates(project, campaign, universe):
     repository = Repository(project)
     if campaign.get("universe_id") != universe.get("id"):
         fail("v2_campaign_scope", "Scheduler universe does not belong to the campaign")
+    from ..engagement import classify_work
+    from ..upgrade_api import current_directive
+    directive = current_directive(project)
     hypotheses = [
         row for row in repository.list_campaign(
             "hypothesis", campaign["id"], limit=None)[0]
         if not row.get("superseded")
         and row.get("universe_id") == universe.get("id")
+        and classify_work(directive, family=row.get("family"),
+                          operation_id=row.get("operation_id"))["generate_tasks"]
     ]
     family_totals, family_tested = {}, {}
     for row in hypotheses:
         family_totals[row["family"]] = family_totals.get(row["family"], 0) + 1
-        if row.get("status") in {"supported", "refuted", "inconclusive"}:
+        if row.get("status") in {"supported", "refuted"}:
             family_tested[row["family"]] = family_tested.get(row["family"], 0) + 1
     by_family = {}
     preparation = []

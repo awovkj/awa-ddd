@@ -1,6 +1,6 @@
 # AWA-DDD 2.0 架构
 
-设计基线：2.0.0；当前实现：2.4.0。设计输入：`awa-ddd-2.0-refactor-plan.md`（0.13）与 `awa-ddd-2.0-plan-review.md`（21 项评审）。本文件描述实际实现；2.4.0 证明、fixture、Universe 与运行时加固见 [加固说明](UPGRADE-20261122-HARDENING.md)，历史回归与发行采用条件见 [升级说明](UPGRADE-20261121-SOURCE-LEDGER.md#验证状态)。
+设计基线：2.0.0；当前实现：2.5.0。设计输入：`awa-ddd-2.0-refactor-plan.md`（0.13）与 `awa-ddd-2.0-plan-review.md`（21 项评审）。本文件描述实际实现；2.4.0 证明、fixture、Universe 与运行时加固见 [加固说明](UPGRADE-20261122-HARDENING.md)，2.5.0 技术包/受控 Provider/证据闭环见 [升级说明](UPGRADE-20261129-TECHNIQUE-PROVIDER.md)，历史回归与发行采用条件见 [来源账本说明](UPGRADE-20261121-SOURCE-LEDGER.md#验证状态)。
 
 ## 1. 主线
 
@@ -29,11 +29,11 @@ Campaign
 
 | 层 | 模块 | 职责 |
 |---|---|---|
-| 领域 | `awa_ddd/domain/` | universe/hypothesis/test_recipe/test_run/finding/coverage_claim/known_case/gap/review/campaign；`repository.py` 提供同库文档与索引 |
-| 规划 | `awa_ddd/planning/` | `route_parser` 静态路由解析；`known_cases` 三轨导入；`hypotheses` 12 族/字段语义/needs_consumer；`scheduler` 公平轮转/attempt 冷却/lease；`coverage` 五维矩阵；`campaign` 生命周期；`migration` legacy 投影 |
-| 执行 | `awa_ddd/execution/` | `recipe_builder`、`test_runner`、`oracle_profiles`、`review_engine`、`fixtures`、`fixture_api`、`capabilities`、`browser_provider`、`external_provider` |
-| 报告 | `awa_ddd/reporting/` | `matrix.py` 五维矩阵/中文报告；`__init__.py` 兼容旧 `reporting.py` 全部导出（原文件保留为 `reporting_legacy.py`） |
-| 工具面 | `awa_ddd/v2api.py` + `contracts.py` | v2 动作 dispatch；V1 75 个动作保留 |
+| 领域 | `awa_ddd/domain/` | universe/hypothesis/test_recipe/test_run/finding/coverage_claim/known_case/gap/review/campaign，另增 `technique.py`、`feature_observation.py`、`finding_chain.py`；`repository.py` 提供同库文档与索引 |
+| 规划 | `awa_ddd/planning/` | `route_parser` 静态路由解析；`known_cases` 三轨导入；`hypotheses` 12 族/字段语义/needs_consumer；`scheduler` 公平轮转/attempt 冷却/lease；`coverage` 五维矩阵；`campaign` 生命周期；`migration` legacy 投影；`techniques/` 为 reviewed 包加载与路由 |
+| 执行 | `awa_ddd/execution/` | `recipe_builder`、`test_runner`、`oracle_profiles`、`review_engine`、`fixtures`、`fixture_api`、`capabilities`、`browser_provider`、`external_provider`，另增 `proof_verifier`、`provider_job`、`managed_transport`、`environment`、`reachability` |
+| 报告 | `awa_ddd/reporting/` | `matrix.py` 五维矩阵/中文报告；`claim_lint.py` 为 draft/final 共用的声明门禁；`__init__.py` 兼容旧 `reporting.py` 全部导出（原文件保留为 `reporting_legacy.py`） |
+| 工具面 | `awa_ddd/v2api.py` + `contracts.py` | v2 动作 dispatch；V1 90 个动作保留 |
 | Node | `src/actions.mjs`、`src/tools.mjs` | `assessmentModel:v1` 注册 10 组旧工具；`assessmentModel:v2` 注册 6 组 v2 工具 |
 
 ## 4. 工具面

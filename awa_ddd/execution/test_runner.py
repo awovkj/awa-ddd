@@ -4,9 +4,6 @@ durable step separate and never replaying uncertain writes.
 """
 from __future__ import annotations
 
-import base64
-import json
-
 from .. import engine
 from .. import execution_coordinator as coordinator
 from ..domain import new_finding, new_proof_receipt, new_run
@@ -19,13 +16,12 @@ from ..domain.receipt import (
     target_build_dependency,
 )
 from ..domain.repository import Repository
-from ..domain.test_recipe import assert_current, public_view as recipe_public, render
+from ..domain.test_recipe import assert_current, public_view as recipe_public
 from ..domain.test_run import add_step, claim as claim_run, mark_effect_unknown, public_view as run_public, transition as run_transition
 from ..store import EngineError
-from . import oracle_profiles
+from . import oracle_profiles, proof_verifier
 
 
-READ_ONLY_METHODS = {"GET", "HEAD", "OPTIONS"}
 TERMINAL_PROOF_OUTCOMES = {"supported", "refuted"}
 
 
@@ -54,56 +50,23 @@ def _campaign_entities(repository, campaign, recipe=None, hypothesis=None):
 
 
 def _operation(project, recipe):
-    operation = project.get("operation", recipe["bindings"]["operation_id"], required=False)
-    if operation is None:
-        fail("v2_recipe_stale", "Recipe operation no longer exists")
-    return operation
+    return proof_verifier._operation(project, recipe)
 
 
 def _session_context(project, recipe):
-    session = recipe.get("bindings", {}).get("session")
-    if not session:
-        return None
-    current = project.get("session", session["session_id"], required=False)
-    if current is None:
-        fail("v2_recipe_stale", "Recipe session no longer exists")
-    return {"session_id": current["id"], "generation": current.get("generation", 1),
-            "actor_id": current.get("actor_id")}
+    return proof_verifier._session_context(project, recipe)
 
 
 def _resource_context(project, recipe):
-    resource = recipe.get("bindings", {}).get("resource")
-    if not resource:
-        return None
-    current = project.get("resource", resource["resource_id"], required=False)
-    if current is None:
-        fail("v2_recipe_stale", "Recipe resource no longer exists")
-    return {"resource_id": current["id"], "revision": current.get("revision", 1)}
+    return proof_verifier._resource_context(project, recipe)
 
 
 def _fixture_context(project, recipe):
-    binding = recipe.get("bindings", {}).get("fixture")
-    if not binding:
-        return None
-    row = Repository(project).get("fixture", binding["fixture_id"], required=False)
-    if row is None:
-        fail("v2_recipe_stale", "Recipe fixture no longer exists")
-    return {"fixture_id": row["id"], "revision": row.get("revision", 1), "state": row.get("state")}
+    return proof_verifier._fixture_context(project, recipe)
 
 
 def context(project, campaign, recipe):
-    operation = _operation(project, recipe)
-    universe = Repository(project).get("universe", campaign.get("universe_id"), required=False)
-    if universe is None or universe.get("id") != campaign.get("universe_id"):
-        fail("v2_campaign_scope", "Campaign universe is missing or does not match")
-    return {
-        "scope_epoch": campaign.get("scope_epoch"),
-        "target_build": universe.get("target_build"),
-        "operation_signature": engine.operation_signature(operation),
-        "session": _session_context(project, recipe),
-        "resource": _resource_context(project, recipe),
-        "fixture": _fixture_context(project, recipe),
-    }
+    return proof_verifier.context(project, campaign, recipe)
 
 
 def _existing(project, campaign_id, idempotency_key):
@@ -115,33 +78,11 @@ def _existing(project, campaign_id, idempotency_key):
 
 
 def _control_effect(control, operation):
-    """Classify a control conservatively from both the declaration and operation."""
-    declared = control.get("effect")
-    method = str((control.get("request") or {}).get("method") or operation.get("method") or "")
-    if declared not in {None, "read_only", "test_resource_write"}:
-        fail("v2_recipe_effect", "Control effect must be read_only or test_resource_write")
-    if declared == "test_resource_write" or operation.get("method") not in READ_ONLY_METHODS \
-            or method.upper() not in READ_ONLY_METHODS:
-        return "test_resource_write"
-    return "read_only"
+    return proof_verifier._control_effect(control, operation)
 
 
 def _planned_controls(recipe, args, mode):
-    executable = render(recipe, args.get("variables"))
-    groups = executable.get("control_groups") or recipe.get("control_groups", [])
-    if not groups:
-        fail("v2_recipe_controls", "Executable recipe has no control group")
-    group = groups[0]
-    planned = list(group.get("controls") or [])
-    if group.get("execution_strategy") == "single_write_attack_only":
-        planned = [control for control in planned if control.get("dispatch", True)]
-    elif any(not control.get("dispatch", True) for control in planned):
-        fail("v2_recipe_controls", "Skipped controls require an explicit execution strategy")
-    if mode == "observe":
-        planned = [control for control in planned if control.get("role") == "normal"][:1]
-        if not planned:
-            fail("v2_observe_controls", "Observe mode requires a dispatchable normal control")
-    return executable, planned
+    return proof_verifier._planned_controls(recipe, args, mode)
 
 
 def _validate_dispatch_budget(recipe, operation, planned):
@@ -221,6 +162,14 @@ def _proof_dependencies(project, campaign, hypothesis, recipe, run_row, evidence
             dependencies.append(entity_dependency(
                 project, binding_kind, identity,
                 metadata={"campaign_id": campaign["id"]}))
+    seen_sessions = {(bindings.get("session") or {}).get("session_id")}
+    for identity in (bindings.get("identities") or {}).values():
+        session_id = identity.get("session_id") if isinstance(identity, dict) else None
+        if session_id and session_id not in seen_sessions:
+            dependencies.append(entity_dependency(
+                project, "session", session_id,
+                metadata={"campaign_id": campaign["id"], "three_principal": True}))
+            seen_sessions.add(session_id)
     dependencies.extend(evidence_dependencies(project, evidence_ids))
     return dependencies
 
@@ -258,6 +207,10 @@ def _new_proof(project, campaign, hypothesis, recipe, run_row, evaluation, evide
     )
 
 
+def _control_identity(recipe, control):
+    return proof_verifier._control_identity(recipe, control)
+
+
 def _capture_args(recipe, control, *, idempotency_key):
     request = control["request"]
     args = {
@@ -272,9 +225,9 @@ def _capture_args(recipe, control, *, idempotency_key):
         args["body"] = request["body"]
     if "body_base64" in request:
         args["body_base64"] = request["body_base64"]
-    session = recipe["bindings"].get("session")
-    if session:
-        args["session_id"] = session["session_id"]
+    identity = _control_identity(recipe, control)
+    if identity.get("session_id"):
+        args["session_id"] = identity["session_id"]
     resource = recipe["bindings"].get("resource")
     if resource:
         args["resource_id"] = resource["resource_id"]
@@ -284,93 +237,15 @@ def _capture_args(recipe, control, *, idempotency_key):
 
 
 def _evidence_value(project, evidence_id, selector):
-    evidence = project.get("evidence", evidence_id)
-    artifact = project.read_artifact(evidence)
-    response = artifact.get("response", {})
-    try:
-        body = base64.b64decode(response.get("body_base64", ""), validate=True)
-    except (ValueError, TypeError):
-        body = b""
-    content_type = ""
-    for pair in response.get("headers", []):
-        if isinstance(pair, (list, tuple)) and len(pair) == 2 and str(pair[0]).lower() == "content-type":
-            content_type = str(pair[1]).lower()
-    text_body = body.decode("utf-8", errors="replace")
-    parsed = None
-    if "json" in content_type or text_body.lstrip()[:1] in "[{":
-        try:
-            parsed = json.loads(text_body)
-        except json.JSONDecodeError:
-            parsed = None
-    if selector == "status":
-        return response.get("status")
-    if selector == "body":
-        return text_body
-    if selector.startswith("header:"):
-        name = selector.split(":", 1)[1].lower()
-        for pair in response.get("headers", []):
-            if len(pair) == 2 and str(pair[0]).lower() == name:
-                return pair[1]
-        return None
-    if selector.startswith("text:"):
-        return selector.split(":", 1)[1] in text_body
-    pointer_path = selector[5:] if selector.startswith("json:") else selector
-    if parsed is not None and isinstance(pointer_path, str) and pointer_path.startswith("/"):
-        from ..transport import pointer as resolve_pointer
-        try:
-            return resolve_pointer(parsed, pointer_path)
-        except (KeyError, IndexError, TypeError):
-            return None
-    return text_body
+    return proof_verifier._evidence_value(project, evidence_id, selector)
 
 
 def _observation_map(recipe, control_results):
-    observations = {}
-    for control, result in control_results:
-        role = control["role"]
-        actual = result.get("actual")
-        if control.get("observe_as"):
-            observations[control["observe_as"]] = actual
-        observations[role + "_actual"] = actual
-        observations[role + "_matched"] = result.get("matched")
-        observations[role + "_expected"] = control.get("expected", {}).get("value")
-    family = recipe.get("family")
-    oracle = recipe.get("oracle", {})
-    if family == "access_control":
-        observations.setdefault("allowed_role_result", observations.get("normal_actual"))
-        observations.setdefault("forbidden_role_result", observations.get("attack_actual"))
-        observations.setdefault("anonymous_result", observations.get("negative_actual"))
-        observations.setdefault("server_role_evidence", bool((recipe.get("bindings") or {}).get("session")))
-    if family == "template_injection":
-        attack_payload = observations.get("attack_expected")
-        observations.setdefault("declared_formula_field", oracle.get("type") == "unexpected_expression_evaluation")
-        if "normal_actual" in observations:
-            observations.setdefault("normal_plain_value", observations.get("normal_actual"))
-        observations.setdefault("attack_arithmetic_value", observations.get("attack_actual"))
-        if "negative_actual" in observations:
-            observations.setdefault("negative_literal_value", observations.get("negative_actual"))
-        observations.setdefault("expected_arithmetic_result", oracle.get("expected_value"))
-        observations.setdefault("normal_expected", observations.get("normal_actual"))
-        observations.setdefault("negative_expected", observations.get("negative_actual"))
-        observations.setdefault("reflection_exclusion", observations.get("attack_actual") != attack_payload)
-    if family == "deserialization":
-        observations.setdefault("attack_type_marker", observations.get("attack_actual"))
-        observations.setdefault("bounded_canary_effect", observations.get("canary_effect"))
-        observations.setdefault("negative_unknown_type", observations.get("negative_actual"))
-    if family == "file_upload":
-        observations.setdefault("stored_path", observations.get("attack_actual"))
-        observations.setdefault("allowed_root", oracle.get("allowed_root"))
-    return observations
+    return proof_verifier._observation_map(recipe, control_results)
 
 
 def _eval_from_results(recipe, control_results):
-    observations = _observation_map(recipe, control_results)
-    oracle_type = recipe.get("oracle", {}).get("type")
-    result = oracle_profiles.evaluate(oracle_type, observations)
-    result["oracle_type"] = oracle_type
-    result["proof_scope"] = recipe.get("oracle", {}).get("proof_scope") if result.get("outcome") == "supported" else None
-    result["observations"] = observations
-    return result
+    return proof_verifier._eval_from_results(recipe, control_results)
 
 
 def run(project, args):
@@ -431,6 +306,22 @@ def run(project, args):
         fail("v2_run_recipe", "No recipe is available")
     recipe, hypothesis = _campaign_entities(
         repository, campaign, recipe=recipe, hypothesis=hypothesis)
+    from ..engagement import classify_work
+    from ..upgrade_api import current_directive
+    directive_result = classify_work(current_directive(project), family=hypothesis.get("family"),
+                                     operation_id=hypothesis.get("operation_id"))
+    if not directive_result["executable"]:
+        fail("invalid_operation", "The current EngagementDirective excludes this work or the objective is recon-only",
+             excluded_by_directive=directive_result["status"] == "excluded_by_directive",
+             directive_id=directive_result["directive_id"], requests_sent=0)
+    from ..upgrade_api import _latest_manifest
+    manifest = _latest_manifest(project)
+    if manifest is not None:
+        from ..discovery_manifest import authorization_current
+        if not authorization_current(manifest):
+            fail("invalid_operation", "The current DiscoveryManifest epoch has not passed its recon completeness gate",
+                 discovery_epoch=manifest.get("discovery_epoch"),
+                 manifest_id=manifest.get("id"), next_action="recon.manifest", requests_sent=0)
     assert_current(recipe, context(project, campaign, recipe))
     operation = _operation(project, recipe)
     from ..assessment_mode import capture_policy
@@ -663,7 +554,7 @@ def run(project, args):
             "run": run_public(run_row),
             "outcome": "observed",
             "dispatch_receipts": dispatch_receipts,
-            "coverage_delta": {"tested": 0},
+            "coverage_delta": {"tested": 0, "inconclusive": 0, "remaining": 1},
         }
     run_transition(run_row, "evaluation_pending", note="oracle evaluation")
     evaluation = _eval_from_results(recipe, control_results)
@@ -678,11 +569,14 @@ def run(project, args):
                     decision_id=run_row["id"], finding_id=finding["id"],
                     oracle_type=recipe.get("oracle", {}).get("type"))
     coordinator.release(project, worker_lease, reconciled=True)
+    tested = evaluation["outcome"] in TERMINAL_PROOF_OUTCOMES
+    inconclusive = evaluation["outcome"] == "inconclusive"
     return {"run": run_public(run_row), "outcome": evaluation["outcome"],
             "finding": finding, "proof_receipt": proof_receipt,
             "dispatch_receipts": dispatch_receipts,
-            "coverage_delta": {"tested": 1 if evaluation["outcome"] in {"supported", "refuted", "inconclusive"} else 0,
-                               "finding_created": bool(finding), "family": hypothesis["family"]}}
+            "coverage_delta": {"tested": int(tested), "inconclusive": int(inconclusive),
+                               "remaining": int(not tested), "finding_created": bool(finding),
+                               "family": hypothesis["family"]}}
 
 
 def _save_run(repository, run_row):
@@ -754,11 +648,15 @@ def _dispatch_control(project, run_row, lease, prepared, *, effect):
     return receipt
 
 
-def _severity(family):
-    return {"sql_injection": "high", "command_injection": "critical", "template_injection": "high",
-            "deserialization": "high", "xss": "medium", "ssrf": "medium", "xxe": "medium",
-            "file_upload": "high", "path_traversal": "medium", "access_control": "high",
-            "business_logic": "medium", "generic": "low"}.get(family, "low")
+def _severity(family, oracle_type=None, technique_spec=None):
+    requested = {"sql_injection": "high", "command_injection": "critical", "template_injection": "high",
+                 "deserialization": "high", "xss": "medium", "ssrf": "medium", "xxe": "medium",
+                 "file_upload": "high", "path_traversal": "medium", "access_control": "high",
+                 "business_logic": "medium", "generic": "low"}.get(family, "low")
+    if oracle_type is None:
+        return requested
+    cap = oracle_profiles.severity_cap(oracle_type, technique_spec=technique_spec)
+    return oracle_profiles.cap_severity(requested, cap)
 
 
 def _finding_title(hypothesis, recipe):
@@ -785,7 +683,11 @@ def _commit_evaluation(project, repository, campaign, hypothesis, recipe, run_ro
             campaign_id=campaign["id"],
             hypothesis_id=hypothesis["id"], run_id=run_row["id"], mode="machine",
             proof_receipt_id=proof_receipt["id"],
-            severity=_severity(recipe.get("family")),
+            severity=_severity(
+                recipe.get("family"),
+                oracle_type=(recipe.get("oracle") or {}).get("type"),
+                technique_spec=(recipe.get("technique_spec") or recipe.get("technique")
+                                or hypothesis.get("technique_spec"))),
             title=_finding_title(hypothesis, recipe),
             category=recipe.get("family", "generic"),
             impact="A controlled test met the declared proof scope; see limitations for what is not proven.",
@@ -861,261 +763,15 @@ def _commit_evaluation(project, repository, campaign, hypothesis, recipe, run_ro
 
 
 def _verify_reject(message, *, legacy=False, **details):
-    fail("v2_run_verify", message,
-         binding_status="legacy_unverified" if legacy else "unverified",
-         legacy=bool(legacy), requests_sent=0, finding_created=False,
-         **details)
-
-
-def _verify_request_control(project, operation, control, artifact):
-    """Bind the bytes in the capture artifact back to this exact recipe control."""
-    request = control.get("request") or {}
-    captured = artifact.get("request") or {}
-    try:
-        expected_url = engine.require_scope(project.config, request.get("url"))
-    except EngineError as exc:
-        _verify_reject("Control request URL is no longer valid for the recipe",
-                       control_id=control.get("id"), cause=exc.code)
-    if captured.get("url") != expected_url:
-        _verify_reject("Evidence URL does not match its persisted run control",
-                       control_id=control.get("id"),
-                       expected_url=expected_url, actual_url=captured.get("url"))
-    expected_method = str(request.get("method") or "").upper()
-    if expected_method != operation.get("method") \
-            or captured.get("method") != operation.get("method"):
-        _verify_reject("Evidence HTTP method does not match its control and operation",
-                       control_id=control.get("id"))
-    actual_headers = {
-        str(key).lower(): value
-        for key, value in (captured.get("headers") or {}).items()
-    }
-    for key, value in (request.get("headers") or {}).items():
-        if actual_headers.get(str(key).lower()) != value:
-            _verify_reject("Evidence request headers do not match the control",
-                           control_id=control.get("id"), header=str(key).lower())
-    try:
-        raw_body = base64.b64decode(captured.get("body_base64", ""), validate=True)
-    except (TypeError, ValueError):
-        _verify_reject("Evidence request body is not canonical base64",
-                       control_id=control.get("id"), legacy=True)
-    if "body" in request:
-        expected = request["body"]
-        try:
-            if isinstance(expected, (dict, list)):
-                actual = json.loads(raw_body.decode("utf-8"))
-            elif isinstance(expected, str):
-                actual = raw_body.decode("utf-8")
-            else:
-                actual = None
-        except (UnicodeError, ValueError):
-            _verify_reject("Evidence request body cannot be compared to the control",
-                           control_id=control.get("id"))
-        if actual is None or digest(actual) != digest(expected):
-            _verify_reject("Evidence request body does not match the control",
-                           control_id=control.get("id"))
-    elif "body_base64" in request:
-        try:
-            expected_body = base64.b64decode(request["body_base64"], validate=True)
-        except (TypeError, ValueError):
-            _verify_reject("Control request body is invalid base64",
-                           control_id=control.get("id"))
-        if raw_body != expected_body:
-            _verify_reject("Evidence raw body does not match the control",
-                           control_id=control.get("id"))
-    elif raw_body:
-        _verify_reject("Evidence contains a body absent from the control",
-                       control_id=control.get("id"))
-
-
-def _verify_fixture_control(project, recipe, prior, control, step, evidence, actual):
-    """Validate the fixture lineage created by the real write, including cleanup later."""
-    binding = (recipe.get("bindings") or {}).get("fixture")
-    if not binding:
-        if prior.get("fixture_id") is not None:
-            _verify_reject("Run names a fixture absent from its recipe",
-                           control_id=control.get("id"))
-        return False
-    fixture = project.get("v2_fixture", binding.get("fixture_id"), required=False)
-    if fixture is None or prior.get("fixture_id") != binding.get("fixture_id"):
-        _verify_reject("Run and recipe do not share the same persisted fixture",
-                       control_id=control.get("id"))
-    resource_binding = (recipe.get("bindings") or {}).get("resource") or {}
-    if fixture.get("operation_id") != (recipe.get("bindings") or {}).get("operation_id") \
-            or fixture.get("resource_id") != resource_binding.get("resource_id"):
-        _verify_reject("Fixture operation/resource differs from the frozen recipe",
-                       control_id=control.get("id"), fixture_id=fixture.get("id"))
-    is_write = control.get("effect") == "test_resource_write" \
-        or str((control.get("request") or {}).get("method", "")).upper() \
-        not in READ_ONLY_METHODS
-    if not is_write:
-        return False
-    required = ("fixture_revision", "fixture_fence", "dispatch_receipt_id", "request_digest")
-    if any(step.get(key) in {None, ""} for key in required) \
-            or type(step.get("fixture_revision")) is not int \
-            or type(step.get("fixture_fence")) is not int:
-        _verify_reject("Legacy write step lacks its fixture mutation binding",
-                       control_id=control.get("id"), legacy=True)
-    mutations = []
-    for mutation in fixture.get("mutations") or []:
-        effect = mutation.get("intended_effect") or {}
-        if effect.get("evidence_id") == evidence.get("id"):
-            mutations.append((mutation, effect))
-    if len(mutations) != 1:
-        _verify_reject("Write evidence has no unique persisted fixture mutation",
-                       control_id=control.get("id"), evidence_id=evidence.get("id"))
-    mutation, effect = mutations[0]
-    if effect.get("kind") != "observed_http_control" \
-            or effect.get("control_id") != control.get("id") \
-            or effect.get("dispatch_receipt_id") != step.get("dispatch_receipt_id") \
-            or effect.get("request_digest") != step.get("request_digest") \
-            or digest(effect.get("actual")) != digest(actual) \
-            or mutation.get("fence") != step.get("fixture_fence") \
-            or fixture.get("fence") != step.get("fixture_fence") \
-            or not binding.get("revision", 0) < step["fixture_revision"] <= fixture.get("revision", 0):
-        _verify_reject("Fixture mutation/fence does not match the write control",
-                       control_id=control.get("id"), evidence_id=evidence.get("id"))
-    return True
+    from .proof_verifier import verify_reject
+    return verify_reject(message, legacy=legacy, **details)
 
 
 def _bind_verify_run(project, args, campaign, hypothesis, recipe, prior, operation):
-    """Return observations only from a complete persisted per-control binding chain."""
-    if prior.get("mode") != "test":
-        _verify_reject("verify requires a persisted test run, not an observe/verify or legacy run",
-                       run_id=prior.get("id"), legacy=prior.get("mode") is None)
-    if prior.get("status") not in {"response_saved", "evaluation_pending", "evaluated", "published"}:
-        _verify_reject("Persisted run is incomplete or has an unresolved effect",
-                       run_id=prior.get("id"), run_status=prior.get("status"))
-    if prior.get("recipe_id") != recipe.get("id") \
-            or prior.get("recipe_spec_hash") != recipe.get("spec_hash") \
-            or prior.get("hypothesis_id") != hypothesis.get("id") \
-            or prior.get("campaign_id") != campaign.get("id"):
-        _verify_reject("Run, recipe, hypothesis and campaign do not match",
-                       run_id=prior.get("id"))
-    _executable, planned = _planned_controls(recipe, args, "test")
-    steps = prior.get("steps")
-    if not isinstance(steps, list) or len(steps) != len(planned) or not planned:
-        _verify_reject("Legacy run lacks one durable step for every planned control",
-                       run_id=prior.get("id"), legacy=True)
-    step_evidence = [step.get("evidence_id") for step in steps]
-    step_receipts = [step.get("dispatch_receipt_id") for step in steps]
-    if any(not isinstance(value, str) or not value for value in step_evidence + step_receipts):
-        _verify_reject("Legacy run steps lack evidence or dispatch receipt IDs",
-                       run_id=prior.get("id"), legacy=True)
-    if len(set(step_evidence)) != len(step_evidence) \
-            or len(set(step_receipts)) != len(step_receipts):
-        _verify_reject("Run evidence and dispatch receipts must be distinct per control",
-                       run_id=prior.get("id"))
-    evidence_ids = list(prior.get("evidence_ids") or [])
-    supplied = list(args.get("evidence_ids") or [])
-    if supplied and supplied != evidence_ids:
-        _verify_reject("Explicit evidence must exactly match the persisted run evidence",
-                       run_id=prior.get("id"))
-    if evidence_ids != step_evidence \
-            or list(prior.get("dispatch_receipt_ids") or []) != step_receipts:
-        _verify_reject("Run-level evidence/dispatch lists do not match its control steps",
-                       run_id=prior.get("id"),
-                       legacy=not prior.get("evidence_ids") or not prior.get("dispatch_receipt_ids"))
-    results = []
-    control_bindings = []
-    fixture_history = False
-    bindings = recipe.get("bindings") or {}
-    expected_session = bindings.get("session") or {}
-    expected_resource = bindings.get("resource") or {}
-    for control, step, evidence_id, receipt_id in zip(planned, steps, evidence_ids, step_receipts):
-        if step.get("step_id") != control.get("id") \
-                or step.get("status") != "completed" \
-                or step.get("action") != "http.capture":
-            _verify_reject("Run step does not match its exact frozen control",
-                           run_id=prior.get("id"), control_id=control.get("id"),
-                           legacy=not step.get("step_id"))
-        receipt = project.get("execution_dispatch", receipt_id, required=False)
-        if receipt is None:
-            _verify_reject("Run step has no persisted dispatch receipt",
-                           control_id=control.get("id"), legacy=True)
-        try:
-            evidence, artifact = engine.verify_current_evidence(project, evidence_id)
-        except EngineError as exc:
-            _verify_reject("Run evidence is not current and complete",
-                           control_id=control.get("id"), evidence_id=evidence_id,
-                           cause=exc.code)
-        native = project.get("run", evidence.get("run_id"), required=False)
-        if native is None:
-            _verify_reject("Legacy evidence lacks its native capture run",
-                           control_id=control.get("id"), evidence_id=evidence_id,
-                           legacy=True)
-        if evidence.get("operation_id") != operation.get("id") \
-                or native.get("operation_id") != operation.get("id") \
-                or evidence.get("operation_signature") != bindings.get("operation_signature") \
-                or native.get("operation_signature") != bindings.get("operation_signature"):
-            _verify_reject("Evidence operation differs from the frozen recipe",
-                           control_id=control.get("id"), evidence_id=evidence_id)
-        expected_identity = {
-            "session_id": expected_session.get("session_id"),
-            "session_generation": expected_session.get("generation"),
-            "actor_id": expected_session.get("actor_id"),
-        }
-        if any(evidence.get(key) != value or native.get(key) != value
-               for key, value in expected_identity.items()) \
-                or prior.get("actor_id") != expected_identity["actor_id"]:
-            _verify_reject("Evidence identity/session differs from the frozen recipe and run",
-                           control_id=control.get("id"), evidence_id=evidence_id)
-        expected_resource_id = expected_resource.get("resource_id")
-        if evidence.get("resource_id") != expected_resource_id \
-                or native.get("resource_id") != expected_resource_id \
-                or evidence.get("resource_signature") != native.get("resource_signature"):
-            _verify_reject("Evidence resource differs from the frozen recipe and native capture",
-                           control_id=control.get("id"), evidence_id=evidence_id)
-        if native.get("dispatch_id") != receipt_id \
-                or native.get("dispatch_run_id") != prior.get("id") \
-                or native.get("dispatch_attempted") is not True \
-                or native.get("evidence_id") != evidence_id \
-                or native.get("status") != "succeeded" \
-                or native.get("lease_fence") != receipt.get("fence") \
-                or receipt.get("run_id") != prior.get("id") \
-                or receipt.get("action") != "http.capture" \
-                or receipt.get("requests") != 1 \
-                or receipt.get("budget_unit", "request") != "request" \
-                or receipt.get("dispatch_attempted") is not True:
-            _verify_reject("Evidence is not the result of this run's durable dispatch",
-                           control_id=control.get("id"), evidence_id=evidence_id)
-        expected_hash = digest([
-            native.get("request_signature"), native.get("operation_signature"),
-            native.get("session_generation"), native.get("resource_signature")])
-        if step.get("request_digest") != expected_hash \
-                or receipt.get("request_hash") != expected_hash \
-                or step.get("response_digest") != evidence.get("sha256"):
-            _verify_reject("Request/response digest does not bind evidence to its control",
-                           control_id=control.get("id"), evidence_id=evidence_id,
-                           legacy=not step.get("request_digest") or not step.get("response_digest"))
-        effect = _control_effect(control, operation)
-        if receipt.get("effect") != effect \
-                or receipt.get("writes") != (1 if effect == "test_resource_write" else 0) \
-                or native.get("effect") != effect:
-            _verify_reject("Dispatch effect/write accounting differs from its control",
-                           control_id=control.get("id"), evidence_id=evidence_id)
-        _verify_request_control(project, operation, control, artifact)
-        actual = _evidence_value(
-            project, evidence_id, control.get("expected", {}).get("selector", "body"))
-        expected = control.get("expected", {}).get("value")
-        fixture_history = _verify_fixture_control(
-            project, recipe, prior, control, step, evidence, actual) or fixture_history
-        results.append((control, {
-            "evidence_id": evidence_id,
-            "actual": actual,
-            "matched": str(actual).strip() == str(expected).strip() if expected is not None else None,
-        }))
-        control_bindings.append({
-            "control_id": control["id"], "step_id": step["step_id"],
-            "evidence_id": evidence_id, "dispatch_receipt_id": receipt_id,
-            "native_run_id": native["id"], "request_digest": expected_hash,
-        })
-    current_context = context(project, campaign, recipe)
-    if fixture_history:
-        # assert_current still checks every non-fixture binding.  The exact
-        # mutation/fence chain above authorizes the fixture's later revisions.
-        current_context["fixture"] = dict(bindings.get("fixture") or {})
-    assert_current(recipe, current_context)
-    return evidence_ids, results, control_bindings
+    """Delegate to the same strict read-only binding chain used by exchange."""
+    from .proof_verifier import bind_verify_run
+    return bind_verify_run(
+        project, args, campaign, hypothesis, recipe, prior, operation)
 
 
 def _verify(project, args, campaign, hypothesis, recipe):
@@ -1243,12 +899,22 @@ def _verify(project, args, campaign, hypothesis, recipe):
 
 def inspect(project, args):
     repository = Repository(project)
+
+    def evidence_card(recipe):
+        if not recipe or not recipe.get("pack_id") or not recipe.get("technique_id"):
+            return None
+        from ..techniques import default_catalog
+        return default_catalog().evidence_card(recipe["technique_id"])
+
     if args.get("run_id"):
         run_row = repository.get("run", args["run_id"])
+        recipe = repository.get("recipe", run_row["recipe_id"]) if run_row.get("recipe_id") else None
         return {"run": run_public(run_row),
-                "recipe": recipe_public(repository.get("recipe", run_row["recipe_id"])) if run_row.get("recipe_id") else None}
+                "recipe": recipe_public(recipe) if recipe else None,
+                "evidence_card": evidence_card(recipe)}
     if args.get("recipe_id"):
         recipe = repository.get("recipe", args["recipe_id"])
         return {"recipe": recipe_public(recipe), "private_capsule_available": True,
+                "evidence_card": evidence_card(recipe),
                 "control_count": sum(len(group.get("controls", [])) for group in recipe.get("control_groups", []))}
     fail("v2_run_inspect", "Inspect requires run_id or recipe_id")

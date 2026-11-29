@@ -24,6 +24,7 @@ from ..domain.universe import (
 )
 from . import coverage, scheduler
 from .hypotheses import generate_hypotheses
+from ..techniques import default_catalog
 
 
 def _scoped(config, url):
@@ -122,7 +123,11 @@ def build_universe(project, *, campaign_id=None, read_only=False):
         unknown_counts=unknown_counts,
         completeness_level="source_inventory" if operations or pages else "declared_only",
         target_build=target_build,
-        target_build_provenance=build_provenance)
+        target_build_provenance=build_provenance,
+        # Persistence goes through Repository, which keeps a small Universe in one
+        # record and losslessly pages an oversized one into a bounded manifest plus
+        # immutable child pages.  Failing here would reject a large real surface.
+        defer_storage_budget=True)
     universe["project_id"] = project.config.get("project_id")
     validate_operation_context(universe)
     return universe
@@ -156,10 +161,9 @@ def start(project, args):
                             exclude_snapshot=project.config.get("exclude"),
                             max_rounds=args.get("max_rounds", 40),
                             allow_mutation=bool(project.config.get("allow_mutation")))
-    if repository.list("campaign", limit=100)[0]:
-        active = [row for row in repository.list("campaign", limit=100)[0] if row.get("state") == "active"]
-        if active and not args.get("new_campaign"):
-            fail("v2_campaign_exists", "An active campaign already exists; resume it or pass new_campaign:true")
+    active = repository.find_one("campaign", state="active")
+    if active and not args.get("new_campaign"):
+        fail("v2_campaign_exists", "An active campaign already exists; resume it or pass new_campaign:true")
     universe = build_universe(project, campaign_id=campaign["id"])
     campaign["universe_id"] = universe["id"]
     repository.add("campaign", campaign, immutable=False)
@@ -168,7 +172,8 @@ def start(project, args):
     known_cases = [row for row in repository.list("known_case", limit=None)[0]
                    if row.get("status") != "duplicate"]
     known_cases = _attach_known_cases(repository, known_cases, campaign)
-    hypotheses, limited = generate_hypotheses(universe, known_cases, campaign_id=campaign["id"])
+    hypotheses, limited = generate_hypotheses(universe, known_cases, campaign_id=campaign["id"],
+                                               catalog=default_catalog())
     for hypothesis in hypotheses:
         if repository.get("hypothesis", hypothesis["id"], required=False) is None:
             repository.add("hypothesis", hypothesis, immutable=False)
@@ -263,7 +268,7 @@ def _advance_campaign_universe(project, repository, campaign, universe, *,
         if row.get("status") != "duplicate"
     ]
     generated, limited = generate_hypotheses(
-        universe, known_cases, campaign_id=campaign["id"])
+        universe, known_cases, campaign_id=campaign["id"], catalog=default_catalog())
     carried, added = 0, 0
     replacements = {}
     for hypothesis in generated:
@@ -370,11 +375,7 @@ def save_universe(project, universe, *, campaign_id=None):
     active campaign from remaining pinned to an obsolete registered surface.
     """
     repository = Repository(project)
-    campaigns = [
-        row for row in repository.list("campaign", limit=None)[0]
-        if row.get("state") == "active"
-        and (campaign_id is None or row.get("id") == campaign_id)
-    ]
+    campaigns = _active_campaigns(repository, campaign_id=campaign_id)
     if campaign_id is not None and not campaigns:
         fail("v2_campaign_state",
              "Universe advancement requires the selected active campaign")
@@ -420,6 +421,16 @@ def _gaps(universe, hypotheses, campaign=None):
                                 reason="Input consumer is unknown; hypothesis remains needs_consumer.",
                                 next_action="recon.snapshot",
                                 campaign_id=campaign_id, universe_id=universe_id))
+    hypothesis_operations = {row.get("operation_id") for row in hypotheses}
+    from ..discovery_manifest import no_input_hypothesis
+    for operation in universe.get("operations", []):
+        if operation.get("inputs") or operation.get("operation_id") in hypothesis_operations:
+            continue
+        review = no_input_hypothesis(operation)
+        gaps.append(new_gap(kind="operation", scope=operation["operation_id"],
+                            reason="No real input exists; retain operation-level access/method/exposure review without fabricating Host/query inputs.",
+                            next_action="preparation", campaign_id=campaign_id,
+                            universe_id=universe_id, detail=review))
     return gaps
 
 
@@ -1060,10 +1071,16 @@ def _continuation(project, campaign, matrix):
 def next_recipes(project, args):
     repository = Repository(project)
     campaign = _campaign(project, args.get("campaign_id"))
+    # Bind CAS to a revision no newer than this reloaded scheduling snapshot.
+    # Saving with a freshly-read later revision would overwrite a worker that
+    # advanced the cursor between the initial campaign read and this save.
+    campaign_revision = repository.get_revision("campaign", campaign["id"])
+    campaign = repository.get("campaign", campaign["id"])
     universe = repository.get("universe", campaign["universe_id"])
     selected, preparation, queue = scheduler.next_hypotheses(
         project, campaign, universe, limit=args.get("limit", 3))
-    repository.save("campaign", campaign)
+    repository.save(
+        "campaign", campaign, expected_revision=campaign_revision)
     rows = []
     for score_row, hypothesis in selected:
         from ..execution.recipe_builder import build
@@ -1106,6 +1123,8 @@ def next_recipes(project, args):
                 for group in recipe.get("control_groups", [])
             ],
             "recipe": recipe_public_view(recipe),
+            "evidence_card": (default_catalog().evidence_card(recipe["technique_id"])
+                               if recipe.get("pack_id") and recipe.get("technique_id") else None),
             "score": score_row,
             "prerequisites": [] if not hypothesis.get("missing_context") else hypothesis["missing_context"],
             "expected_outcome": "supported|refuted|inconclusive",
@@ -1267,11 +1286,26 @@ def finish(project, args):
                        "completed delivery is bound to current evidence and the checkpoint snapshot.")}
 
 
+def _active_campaigns(repository, *, campaign_id=None):
+    """Page the maintained state index; never infer absence from 100 rows."""
+    if campaign_id:
+        row = repository.get("campaign", campaign_id, required=False)
+        return [row] if row and row.get("state") == "active" else []
+    rows, offset = [], 0
+    while True:
+        page, total = repository.list(
+            "campaign", where={"state": "active"}, offset=offset, limit=100)
+        rows.extend(page)
+        offset += len(page)
+        if not page or offset >= total:
+            return rows
+
+
 def _campaign(project, campaign_id=None):
     repository = Repository(project)
     if campaign_id:
         return repository.get("campaign", campaign_id)
-    rows = [row for row in repository.list("campaign", limit=None)[0] if row.get("state") == "active"]
+    rows = _active_campaigns(repository)
     if not rows:
         fail("v2_campaign_missing", "No active campaign; call campaign.start")
     return rows[-1]

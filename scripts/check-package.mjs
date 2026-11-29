@@ -25,6 +25,11 @@ const bundledResources = new Map([
   ['awa_ddd/resources/js_parser/vendor/acorn/LICENSE', '76a876cf886ff9be2a8b5e2e86514fed06223c8c9f0c1e9ee9606e93841e00b7'],
   ['awa_ddd/resources/js_parser/vendor/acorn/package.json', '04d6fecaafb5e3d20a38fc3b64fed84bb3830a7759a8c00400ebcb87331fec00'],
   ['awa_ddd/resources/js_parser/vendor/acorn/dist/acorn.mjs', '76254fc76529713b4dfd2532972d17a991ffd9aafeebb1f977445b5506b9fb0b'],
+  ['awa_ddd/resources/techniques/client-core.json', 'b7a3a7453956d20fef44a69286dfb2f13262a57ab11963d4daa6d0389727f84f'],
+  ['awa_ddd/resources/techniques/protocol-gaps.json', 'fe477cd0936bef4a989747eabebedfc400e8b41efc81106a2c77055983ea2113'],
+  ['awa_ddd/resources/techniques/recon.json', 'ed9e80434118f472c25b60e96f2d2c1a5b0d087aa5cc66bbd43805070a68eced'],
+  ['awa_ddd/resources/techniques/web-core.json', '70da1f7b68b636ee7031d84edb23e7ec5479f8b630d532d7bd56d1a04d208bfb'],
+  ['awa_ddd/resources/techniques/golden_routes.json', 'a609bfb7199d084768d101c01cef40fd77f815650c0b611002aec50e20793ba9'],
 ]);
 const phases = [];
 let currentPhase = 'initialize';
@@ -564,14 +569,18 @@ if (!mainFailure) try {
       'mcp_http', 'tscanplus',
       'workflow', 'runtime', 'wsl_runner', 'inputs', 'completeness', 'reproduction', 'publication',
       'parameter_coverage', 'oracle_contracts', 'assessment_hints', 'reconnaissance', 'recon_parsing',
-      'assessment_preparation', 'finding_binding', 'security_hypotheses', 'v2api', 'assessment_mode', 'integration'].map(module => `awa_ddd/${module}.py`),
+      'assessment_preparation', 'finding_binding', 'security_hypotheses', 'v2api', 'assessment_mode', 'integration',
+      'engagement', 'discovery_manifest', 'upgrade_api', 'outbound_policy'].map(module => `awa_ddd/${module}.py`),
     ...['__init__', 'universe', 'hypothesis', 'test_recipe', 'test_run', 'finding', 'coverage_claim', 'campaign',
-      'known_case', 'gap', 'review', 'common', 'repository'].map(module => `awa_ddd/domain/${module}.py`),
+      'known_case', 'gap', 'review', 'common', 'repository', 'technique', 'feature_observation',
+      'finding_chain'].map(module => `awa_ddd/domain/${module}.py`),
     ...['__init__', 'scheduler', 'known_cases', 'route_parser', 'hypotheses', 'coverage', 'campaign', 'migration'].map(module => `awa_ddd/planning/${module}.py`),
+    ...['__init__', 'loader', 'router', 'observation', 'feature_observation'].map(module => `awa_ddd/techniques/${module}.py`),
     ...['__init__', 'test_runner', 'browser_provider', 'external_provider', 'capabilities', 'fixtures',
-      'oracle_profiles', 'recipe_builder', 'review_engine', 'fixture_api'].map(module => `awa_ddd/execution/${module}.py`),
-    'awa_ddd/reporting/__init__.py', 'awa_ddd/reporting/matrix.py',
-    'awa_ddd/resources/__init__.py',
+      'oracle_profiles', 'recipe_builder', 'review_engine', 'fixture_api', 'proof_verifier',
+      'provider_job', 'managed_transport', 'environment', 'reachability'].map(module => `awa_ddd/execution/${module}.py`),
+    'awa_ddd/reporting/__init__.py', 'awa_ddd/reporting/matrix.py', 'awa_ddd/reporting/claim_lint.py',
+    'awa_ddd/resources/__init__.py', 'awa_ddd/resources/techniques/__init__.py',
     ...bundledResources.keys()];
   for (const file of required) assert.ok(files.has(file), `Release is missing ${file}`);
   for (const file of files) {
@@ -579,7 +588,7 @@ if (!mainFailure) try {
     assert.ok(bundledResource || !/(?:^|\/)node_modules(?:\/|$)/.test(file),
       `Release contains an unapproved bundled Node.js module: ${file}`);
     if (file.startsWith('awa_ddd/resources/')) assert.ok(
-      bundledResource || file === 'awa_ddd/resources/__init__.py',
+      bundledResource || ['awa_ddd/resources/__init__.py', 'awa_ddd/resources/techniques/__init__.py'].includes(file),
       `Release contains an unapproved runtime resource: ${file}`);
     assert.doesNotMatch(file, /(?:^|\/)(?:\.validation|__pycache__|\.cache|\.pytest_cache|\.mypy_cache|\.ruff_cache|htmlcov|coverage|projects|tests|backups?)(?:\/|$)/);
     assert.doesNotMatch(file, /(?:\.py[co]|\.sqlite[^/]*|\.db(?:-wal|-shm|-journal)?|\.tgz|\.log|\.tmp|\.temp|\.bak|\.backup|\.orig|\.rej|~)$/i);

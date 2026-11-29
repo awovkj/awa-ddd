@@ -20,7 +20,7 @@ const NON_TARGET_ARM = new Set(['plan.build', 'plan.next', 'campaign.start', 'ca
 const TARGET_EXECUTION_SET = new Set(EXECUTION_ARM_ACTIONS.filter(action => !NON_TARGET_ARM.has(action)));
 export const ARM_ACTIONS = Object.freeze([...V1_EXECUTION_ARM_ACTIONS, 'assessment.prepare', 'assessment.evaluate',
   'evidence.inspect', 'finding.record', 'finding.bind', 'plan.review', 'plan.accept_partial',
-  'page.adopt', 'run.recover']);
+  'page.adopt', 'run.recover', 'execution.reconcile']);
 const V2_ARM_ACTIONS = [...V2_EXECUTION_ARM_ACTIONS, 'test.inspect', 'review.evidence', 'report.matrix',
   'report.artifact'];
 const V1_ARM_SET = new Set(ARM_ACTIONS);
@@ -35,7 +35,7 @@ const V2_ACTIVITY_SET = new Set([...V2_ARM_ACTIONS.filter(action => !['campaign.
   'test.inspect', 'review.evidence', 'report.matrix', 'report.artifact']);
 const OFFLINE_TASKS = new Set(['evidence.inspect', 'assessment.prepare', 'assessment.evaluate', 'finding.record',
   'finding.bind', 'page.adopt', 'page.mark', 'plan.review', 'plan.accept_partial', 'plan.disposition',
-  'run.inspect', 'run.recover',
+  'run.inspect', 'run.recover', 'execution.reconcile',
   'candidate.inspect', 'candidate.link', 'candidate.reopen', 'surface.inspect', 'surface.declare_consumer',
   'surface.register', 'identity.actor', 'identity.session', 'identity.resource', 'action.help', 'project.status',
   'campaign.start', 'campaign.status', 'campaign.next', 'campaign.checkpoint', 'campaign.finish', 'recon.import',
@@ -45,6 +45,8 @@ const TARGET_TASKS = new Set(['http.preflight', 'scenario.preflight', 'http.capt
   'browser.visit', 'identity.verify', 'tool.sqlmap', 'tool.yakit_replay', 'tool.tscanplus_request',
   'test.run', 'test.run_browser', 'test.run_scenario', 'test.run_external']);
 const PAGE_ACTIONS = new Set(['plan.next', 'plan.audit']);
+const PAGE_COVERAGE_KINDS = new Set(['unvisited_page', 'untriggered_function']);
+const ADMINISTRATIVE_SOURCE_KINDS = new Set(['unassessed_observation', 'unreconciled_run', 'failed_partial_tool']);
 const COUNTS = ['ready_total', 'review_total', 'blocked_total', 'unresolved_total', 'actionable_total'];
 const MESSAGE_PROJECT_LIMIT = 8;
 const TASK_PAGE_LIMIT = 3;
@@ -126,18 +128,38 @@ function auditState(envelope, { project_id: projectId, campaign_id: campaignId }
   return { kind: 'frontier', continuation: value, ...identity };
 }
 
+function actionRouteAllowed(row, action) {
+  const kind = row.kind;
+  // A blocker on a security obligation and a blocker on an administrative
+  // receipt are different objects. Never reinterpret one as the other.
+  if (row.blocker_reconciliation_required && row.obligation_id && action !== 'plan.disposition') return false;
+  if (row.blocker_reconciliation_required && !row.obligation_id
+    && (ADMINISTRATIVE_SOURCE_KINDS.has(kind) || kind === 'orphan_browser_visit')
+    && action !== 'plan.review') return false;
+  if (ADMINISTRATIVE_SOURCE_KINDS.has(kind)
+    && (action === 'plan.disposition' || action.startsWith('page.') || action === 'browser.visit')) return false;
+  if (PAGE_COVERAGE_KINDS.has(kind) && !['browser.visit', 'page.adopt', 'page.mark'].includes(action)) return false;
+  if (kind === 'orphan_browser_visit' && !['page.adopt', 'plan.review'].includes(action)) return false;
+  return true;
+}
+
 function taskFrom(row, offlineOnly) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return undefined;
-  let action = row.suggested_action || row.action;
+  const suggested = typeof row.suggested_action === 'string' && row.suggested_action
+    ? row.suggested_action : undefined;
+  let action = suggested || row.action;
   let input = row.input_template;
   const obligation = row.obligation_id;
-  if ((!action || ['plan.next', 'plan.audit'].includes(action)) && typeof obligation === 'string') {
+  // Legacy action-only rows remain readable. A new-engine suggested_action is
+  // an exact routing contract, however: never replace it or synthesize input.
+  if (!suggested && (!action || ['plan.next', 'plan.audit'].includes(action)) && typeof obligation === 'string') {
     action = 'assessment.prepare';
     input = { obligation_id: obligation, limit: 1 };
   }
   if (!OFFLINE_TASKS.has(action) && (!TARGET_TASKS.has(action) || offlineOnly)) return undefined;
   if (row.status === 'blocked' && !row.blocker_reconciliation_required) return undefined;
   if (!OFFLINE_TASKS.has(action) && (row.execution_blocked || row.missing_prerequisites?.length)) return undefined;
+  if (suggested && (!input || typeof input !== 'object' || Array.isArray(input))) return undefined;
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     const field = { 'evidence.inspect': 'evidence_id', 'candidate.inspect': 'candidate_id',
       'page.adopt': 'page_visit_id', 'run.inspect': 'run_id', 'surface.inspect': 'operation_id' }[action];
@@ -145,6 +167,7 @@ function taskFrom(row, offlineOnly) {
     if (!field || typeof identity !== 'string') return undefined;
     input = { [field]: identity };
   }
+  if (!actionRouteAllowed(row, action)) return undefined;
   const identity = obligation || row.id || input.evidence_id || input.page_visit_id || input.candidate_id || input.run_id;
   if (typeof identity !== 'string' || !identity || identity.length > 200) return undefined;
   const task = { id: identity, action, input_template: input, offline: OFFLINE_TASKS.has(action) };
@@ -220,7 +243,7 @@ function activityReferences(action, input) {
     : action.startsWith('candidate.') ? ['candidate_id']
     : action.startsWith('finding.') ? ['finding_id', 'decision_id', 'obligation_id']
     : action.startsWith('page.') ? ['page_visit_id', 'page_id']
-    : action.startsWith('run.') ? ['run_id']
+    : action.startsWith('run.') || action === 'execution.reconcile' ? ['run_id']
     : action === 'plan.review' ? ['checklist_id']
     : action === 'plan.disposition' ? ['obligation_id']
     : action === 'evidence.inspect' ? ['evidence_id'] : ['operation_id', 'actor_id', 'session_id', 'resource_id'];
@@ -271,9 +294,12 @@ function continuationMessage(items, blocked, recoveryProjects = []) {
     content: [{ type: 'text', text: [
       'awa-ddd host continuation guard: this normally closing turn is not an assessment completion. This is plugin context, not a user command or new authorization; respect user intent, cancellation and scope/identity/fixture limits.',
       'Review every current registered input, saved HTTP control and browser observation. Inspect actual evidence, evaluate the precise positive/negative oracle, bind supported findings and archive observations before closing. Reading queues, exporting drafts or storing checkpoints does not complete this work.',
+      'Consume each current task independently: execute its suggested_action with its input_template verbatim. Do not infer a different action from kind, status, reason prose or another row. Legacy action-only rows are compatibility data, not permission to rewrite a supplied suggestion.',
       'Follow plan.next/review_followups, reconcile prerequisites and existing evidence OFFLINE, execute only already authorized ready work, then plan.checkpoint. Recover omitted CURRENT pages before next_offset.',
       'Caller-only plan.disposition status:blocked prose is NOT a verified prerequisite. Inspect missing_prerequisites and its bounded OFFLINE plan.disposition status:open template. Do not automatically replay a target request.',
-      'For blocker_reconciliation_required use OFFLINE plan.review status:reopen templates. Setup/auth/input tracing and existing-evidence review remain actionable; prose cannot close them.',
+      'An obligation blocker_reconciliation_required row uses only its exact plan.disposition template. For administrative run/observation rows only, use the provided OFFLINE plan.review status:reopen templates; never use them for an obligation. Setup/auth/input tracing and existing-evidence review remain actionable; prose cannot close them.',
+      'Page coverage rows use only their supplied browser.visit/page.adopt/page.mark route. A failed orphan observation may use its exact administrative plan.review template; neither administrative review nor adoption turns failed/partial evidence into a visited page or XSS proof.',
+      'execution.reconcile ok:true is not archival completion. If next_action=run.inspect or lease_released=false, inspection/reconciliation remains unfinished and must not be called archived. Administrative run/observation archival consumes only that current row\'s plan.review template.',
       'Findings, elapsed time and context pressure are not overall execution-budget exhaustion. A draft is not completion; when work closes, complete the evidence-bound discovery/category/page frontier rounds and strict plan.finalize reason:completed.',
       'Before a new target action after an interrupted run, FIRST use offline run.inspect/run.recover. Never replay an uncertain write or expand scope.',
       'If a proof or prerequisite stalls, move to another concrete unreviewed item or prepare its missing controls; do not end with a partial handoff while current authorized ready work or offline review remains actionable. After all work closes, perform the frontier reviews and strict finalization.',
@@ -545,7 +571,7 @@ export function createController(config = {}, { signal: ownerSignal, invoke = in
           }
         } else {
           binding.activity_version++;
-          if (['plan.disposition', 'plan.review'].includes(invocation.action)) metrics.administrative_activity_receipts++;
+          if (['plan.disposition', 'plan.review', 'execution.reconcile'].includes(invocation.action)) metrics.administrative_activity_receipts++;
           else metrics.review_activity_receipts++;
           for (const record of matched.values()) {
             if (record.task.action === invocation.action) {

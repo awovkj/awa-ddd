@@ -80,14 +80,73 @@ def _same_url(a, b):
         return False
 
 
+def failure_history(project):
+    """Latest recorded navigation failure per page/identity, with its repeat count.
+
+    A failure signature already binds URL, method/route, identity generation and
+    the diagnostic category.  Repeating the same signature therefore means no
+    relevant prerequisite changed, so the queue must not recommend the same
+    navigation again.  This reads stored observations only.
+    """
+    rows = {}
+    for visit in project.list("page_visit"):
+        signature = visit.get("failure_signature")
+        if not isinstance(signature, str) or not signature:
+            continue
+        try:
+            url = normalize_url(visit.get("url"))
+        except (EngineError, ValueError, TypeError):
+            continue
+        key = (url, visit.get("actor_id"), visit.get("session_id"), visit.get("session_generation"))
+        current = rows.get(key)
+        rows[key] = {
+            "failure_signature": signature,
+            "failure_category": visit.get("failure_category"),
+            "page_visit_id": visit["id"],
+            "navigation_outcome": visit.get("navigation_outcome"),
+            "repeat_count": (current["repeat_count"] + 1) if current else 1,
+            "duplicate_failure": bool(visit.get("duplicate_failure")) or bool(current),
+            "previous_failure_visit_id": visit.get("previous_failure_visit_id")
+            or (current["page_visit_id"] if current else None),
+        }
+    return rows
+
+
+def failure_state(history, url, *, session_id=None, actor_id=None, session_generation=None):
+    """Return the stored failure for this exact page/identity, if any."""
+    if not history:
+        return None
+    try:
+        normalized = normalize_url(url)
+    except (EngineError, ValueError, TypeError):
+        return None
+    if session_generation is None and session_id:
+        session_generation = None
+    candidates = [
+        value for key, value in history.items()
+        if key[0] == normalized
+        and key[2] == session_id
+        and key[1] == actor_id
+        and (session_generation is None or key[3] == session_generation)
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda row: row["repeat_count"])
+
+
 class Context:
     """One bounded, read-only reuse cache per queue; no probe or browser launch."""
     def __init__(self, project):
         self.project, self.pages = project, project.list("page")
         self.visits = project.list("page_visit")[-20:]
+        self.failures = failure_history(project)
         self._verified, self._proofs, self._links, self._captures = {}, {}, {}, {}
         self._url_links, self._id_links, self._method_links = {}, {}, {}
         self._page_links_source = None
+
+    def failure_state(self, url, *, session_id=None, actor_id=None, session_generation=None):
+        return failure_state(self.failures, url, session_id=session_id, actor_id=actor_id,
+                             session_generation=session_generation)
 
     def _ensure_page_links(self):
         source = self._page_links_source
@@ -188,6 +247,11 @@ class Context:
             return None
         result = None
         for visit in reversed(self.visits[-8:]):
+            # Partial/failed observations may suppress redundant navigation, but
+            # never become a complete page or an XSS runtime proof candidate.
+            if not visit.get("complete") or visit.get("observation_status") != "visited" \
+                    or visit.get("navigation_outcome", "visited") != "visited":
+                continue
             if any(visit.get(field) != attack.get(field) for field in ("actor_id", "session_id", "session_generation")):
                 continue
             dialogs = visit.get("dialogs")
@@ -291,7 +355,8 @@ def for_work_item(context, operation, gap, row, evidence):
     return policy
 
 
-def for_page(page_url, *, function=False, blocked=False, existing_visit_id=None, config=None):
+def for_page(page_url, *, function=False, blocked=False, existing_visit_id=None, config=None,
+             failure=None):
     policy = classify({}, {"test_family": "xss"})
     policy.update(reason_codes=["actual_function_interaction" if function else "actual_page_observation"],
                   proof_requires_browser=False, stage="interact_function" if function else "observe_page",
@@ -309,6 +374,18 @@ def for_page(page_url, *, function=False, blocked=False, existing_visit_id=None,
     elif existing_visit_id is not None and not function:
         policy.update(stage="review_existing", call_needed=False, invoke_now=False,
                       existing_observation={"page_visit_id": existing_visit_id})
+    elif failure:
+        # The same page/identity already failed with this exact signature. Keep the
+        # page honestly unvisited, but never recommend an identical retry; a route,
+        # identity or diagnostic prerequisite must change first.
+        policy.update(stage="repeat_failure_suppressed", call_needed=False, invoke_now=False,
+                      execution_blocked=False,
+                      required_input_fields=["changed_route_identity_or_diagnostic_prerequisite"],
+                      repeat_failure={key: failure[key] for key in (
+                          "failure_signature", "failure_category", "page_visit_id", "navigation_outcome",
+                          "repeat_count", "duplicate_failure", "previous_failure_visit_id")})
+        policy["native_visit_input"].pop("url", None)
+        policy["native_input_requires_binding"] = True
     elif "{" in normalized or "}" in normalized or normalized != policy["native_visit_input"]["url"]:
         policy["required_input_fields"].append("exact_scoped_page_url_with_bound_values")
         policy["consumer_locator"] = policy["native_visit_input"].pop("url")

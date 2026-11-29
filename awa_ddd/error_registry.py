@@ -42,7 +42,7 @@ mcp_closed mcp_error mcp_io mcp_protocol mcp_schema mcp_timeout media_binding me
 obligation_superseded operation_binding operation_changed operation_effect operation_method operation_name oracle
 oracle_binding oracle_family origin out_of_scope ownership page_adoption_required page_binding page_evidence_invalid
 page_evidence_required page_status page_visit_binding page_visit_incomplete pagination path_escape path_link project_exists
-project_id project_missing protected_selector protected_value protocol reconciliation_context reconciliation_evidence
+project_id project_missing protected_selector protected_value protocol reconciliation_context reconciliation_evidence unsupported_fields
 record_budget record_id recovery_age remote_execution_unverified renew_missing renew_shape report_stage reproduction_binary
 request resource_ambiguous resource_binding resource_changed resource_mismatch resource_owner resource_unbound response_encoding
 response_json review_material roles roles_mismatch roles_unverified run_active run_uncertain runtime_arguments runtime_backend
@@ -100,6 +100,12 @@ execution_lease_expired material_budget material_changed material_missing v2_app
 v2_applicability_predicate v2_campaign_scope v2_dispatch_budget v2_evidence_incomplete v2_family v2_family_list
 v2_hypothesis_state v2_oracle_outcome v2_proof_material v2_proof_receipt v2_proof_scope v2_receipt
 v2_receipt_dependency v2_recipe_hypothesis v2_scheduler_claim v2_scheduler_fence v2_universe_build v2_universe_context
+discovery_apply discovery_base discovery_catch_all discovery_exit discovery_method discovery_output discovery_plan_binding discovery_response discovery_wordlist
+environment_adapter environment_contract environment_deadline environment_dependency environment_disconnect_required environment_executable environment_expiry environment_kind environment_observation environment_poll environment_profile environment_profile_handle environment_protocol environment_route environment_schema environment_scope environment_session environment_state environment_timestamp
+provider_adapter provider_batch provider_budget provider_contract provider_evidence provider_idempotency provider_idempotency_conflict provider_job_binding provider_job_cancel provider_job_receipt provider_job_receipt_integrity provider_job_reconcile provider_job_replay_blocked provider_job_transition provider_method provider_namespace provider_not_ready provider_profile provider_profile_disabled provider_proof provider_redirect provider_result provider_result_integrity provider_schema provider_schema_bound provider_schema_const provider_schema_drift provider_schema_enum provider_schema_fields provider_schema_required provider_schema_type provider_scope provider_scope_enforcement provider_status_cancel
+reachability_claim reachability_observation reachability_overclaim
+transport_binding transport_body transport_capture transport_contract transport_encoding transport_headers transport_lineage transport_method transport_proxy transport_request transport_route transport_scope transport_signature transport_system_mutation
+v2_recipe_identity v2_report_claim v2_severity_cap
 """)
 
 _PUBLICATION_S3_ERROR_CODES: Final[frozenset[str]] = _words("""
@@ -282,5 +288,28 @@ ERROR_DETAIL_FIELDS: Final[frozenset[str]] = frozenset({
     "remote_may_continue",
     "session_id",
     "unknown_fields",
+    "unsupported_fields",
+    "supported_fields",
+    "scope_changed",
     "validation_stage",
+    "excluded_by_directive",
+    "directive_id",
+    "discovery_epoch",
+    "manifest_id",
+    "job_id",
+    "profile_id",
+    "provider",
+    "namespace",
+    "instance",
+    "path",
+    "signature",
+    "existing_artifact_id",
+    "capture_required",
+    "requested_mutation",
+    "system_mutations",
+    "remote_task_id",
+    "technique_id",
+    "pack_id",
+    "pack_version",
+    "pack_digest",
 })

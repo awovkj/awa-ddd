@@ -63,11 +63,13 @@ def _project_dispatch(project, action, args):
         if handler:
             return handler(project, args)
     if action.startswith("recon."):
-        from . import v2api
+        from . import upgrade_api, v2api
         handler = {
             "recon.snapshot": v2api.recon_snapshot, "recon.import": v2api.recon_import,
             "recon.routes": v2api.recon_routes, "recon.hypotheses": v2api.recon_hypotheses,
             "recon.capabilities": v2api.capabilities_view,
+            "recon.manifest": upgrade_api.discovery_manifest_action,
+            "recon.techniques": upgrade_api.techniques,
         }.get(action)
         if handler:
             return handler(project, args)
@@ -102,6 +104,12 @@ def _project_dispatch(project, action, args):
         return read_report_artifact(project, args)
     if action=="project.update":
         return engine.update_project(project,args)
+    if action=="project.workbench":
+        from .upgrade_api import workbench
+        return workbench(project, args)
+    if action=="engagement.directive":
+        from .upgrade_api import engagement_directive
+        return engagement_directive(project, args)
     if action in {"project.migrate", "project.rollback"}:
         from . import migration
         return {"project.migrate": migration.migrate,
@@ -195,9 +203,20 @@ def _project_dispatch(project, action, args):
     if action=="plan.audit":
         from .completeness import audit
         return audit(project,args)
-    if action in {"plan.checkpoint", "plan.review", "plan.accept_partial", "plan.finalize"}:
+    if action in {"provider.job_prepare", "provider.job_run", "provider.job_inspect", "provider.job_reconcile"}:
+        from .upgrade_api import provider_job_action
+        return provider_job_action(project, args, action)
+    if action in {"transport.preflight", "transport.capture"}:
+        from .upgrade_api import managed_transport_action
+        return managed_transport_action(project, args, action)
+    if action in {"environment_probe", "environment_connect", "environment_verify", "environment_disconnect"}:
+        from .upgrade_api import environment_action
+        return environment_action(project, args, action)
+    if action in {"plan.checkpoint", "plan.review", "plan.review_batch",
+                  "plan.accept_partial", "plan.finalize"}:
         from . import continuation
         return {"plan.checkpoint": continuation.checkpoint, "plan.review": continuation.review,
+                "plan.review_batch": continuation.review_batch,
                 "plan.accept_partial": continuation.accept_partial,
                 "plan.finalize": continuation.finalize}[action](project, args)
     if action=="candidate.list":

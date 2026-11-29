@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "awa-ddd"
-version = "2.4.0"
+version = "2.5.0"
 description = "Evidence-driven security assessment engine for DeepSeek Harness: Universe, Hypothesis, Recipe and Campaign"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -25,6 +25,7 @@ include = ["awa_ddd*"]
   "js_parser/vendor/acorn/LICENSE",
   "js_parser/vendor/acorn/package.json",
   "js_parser/vendor/acorn/dist/acorn.mjs",
+  "techniques/*.json",
 ]
 
 [tool.setuptools]

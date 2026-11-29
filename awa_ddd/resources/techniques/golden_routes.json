@@ -1,0 +1,268 @@
+{
+  "schema": "awa-technique-routes/v1",
+  "reviewed_at": "2026-11-29T10:00:00+00:00",
+  "catalog_digests": {
+    "web-core.json": "cfb8983122119e5fe3b56ac01a571cec96c554b4b750d7b638f50ac9f293ea7b",
+    "client-core.json": "9307eb3d3987c9d662ed19f203a4470660ed448a94d5bc02d259a79c5b65378b",
+    "protocol-gaps.json": "a7a78e80873d307ae32aa5e77cad890ae7bd33f476334e09c5e2dad066b99ab6",
+    "recon.json": "4ca630ffbb6c2f65388215828513835ec56f345ae7de31cad98455e96f200796"
+  },
+  "cases": [
+    {
+      "name": "sql-planned",
+      "observation": {
+        "id": "FOBS-cf272b3732af89ea0fbea1e0",
+        "schema": "awa-feature-observation/v1",
+        "campaign_id": "CAMP-GOLDEN",
+        "universe_id": "UNI-GOLDEN",
+        "operation_id": "OP-GOLDEN",
+        "input_key": "IN-GOLDEN",
+        "feature_kind": "search_filter",
+        "technique_hint": null,
+        "protocol": "http",
+        "source_snapshot_id": "SNAP-GOLDEN",
+        "observation_evidence_ids": [
+          "EV-ROUTE-1"
+        ],
+        "status": "observed",
+        "digest": "cf272b3732af89ea0fbea1e0ca2af835298b1df80b5e44f5ce12dbcb0381781d",
+        "created_at": "2026-11-29T10:00:00+00:00"
+      },
+      "context": {
+        "provider_profiles": {
+          "http.controlled_request": {
+            "ready": true,
+            "proof_eligible": true
+          }
+        },
+        "observations": [
+          "count_field",
+          "same_identity_baseline"
+        ],
+        "preconditions": [
+          "actual_input_consumer",
+          "normal_business_assertion"
+        ]
+      },
+      "expected": {
+        "status": "planned",
+        "technique_id": "injection.sql.boolean_count"
+      }
+    },
+    {
+      "name": "cross-tenant-preparation",
+      "observation": {
+        "id": "FOBS-37dc775f86a8e081c5c7cbdb",
+        "schema": "awa-feature-observation/v1",
+        "campaign_id": "CAMP-GOLDEN",
+        "universe_id": "UNI-GOLDEN",
+        "operation_id": "OP-GOLDEN",
+        "input_key": "IN-GOLDEN",
+        "feature_kind": "tenant_boundary",
+        "technique_hint": null,
+        "protocol": "http",
+        "source_snapshot_id": "SNAP-GOLDEN",
+        "observation_evidence_ids": [
+          "EV-ROUTE-1"
+        ],
+        "status": "observed",
+        "digest": "37dc775f86a8e081c5c7cbdb020c38a91cfccc391756fbf3421d07f82cac99ea",
+        "created_at": "2026-11-29T10:00:00+00:00"
+      },
+      "context": {
+        "provider_profiles": {
+          "http.authorization_three_identity": {
+            "ready": true,
+            "proof_eligible": true
+          }
+        },
+        "observations": [
+          "same_resource_signature",
+          "allowed_actor_readback"
+        ],
+        "preconditions": [
+          "verified_principal_and_roles"
+        ]
+      },
+      "expected": {
+        "status": "preparation_required",
+        "technique_id": "authz.object.cross_tenant",
+        "missing_context": [
+          "forbidden_actor_response",
+          "verified_tenant_membership",
+          "owned_test_fixture"
+        ]
+      }
+    },
+    {
+      "name": "upload-content-capability-gap",
+      "observation": {
+        "id": "FOBS-07af721c4baaf2c8aa88fd44",
+        "schema": "awa-feature-observation/v1",
+        "campaign_id": "CAMP-GOLDEN",
+        "universe_id": "UNI-GOLDEN",
+        "operation_id": "OP-GOLDEN",
+        "input_key": "IN-GOLDEN",
+        "feature_kind": "upload_content_parser",
+        "technique_hint": null,
+        "protocol": "http",
+        "source_snapshot_id": "SNAP-GOLDEN",
+        "observation_evidence_ids": [
+          "EV-ROUTE-1"
+        ],
+        "status": "observed",
+        "digest": "07af721c4baaf2c8aa88fd444a9717650a3c59eadb7e1912f6cf30c4e6969829",
+        "created_at": "2026-11-29T10:00:00+00:00"
+      },
+      "context": {
+        "provider_profiles": {
+          "http.upload_content_execution": {
+            "ready": true,
+            "proof_eligible": true
+          }
+        }
+      },
+      "expected": {
+        "status": "capability_gap",
+        "technique_id": "upload.content.execution"
+      }
+    },
+    {
+      "name": "websocket-capability-gap",
+      "observation": {
+        "id": "FOBS-24456bb823f5d47eda9b4cbf",
+        "schema": "awa-feature-observation/v1",
+        "campaign_id": "CAMP-GOLDEN",
+        "universe_id": "UNI-GOLDEN",
+        "operation_id": "OP-GOLDEN",
+        "input_key": "IN-GOLDEN",
+        "feature_kind": "websocket_message",
+        "technique_hint": null,
+        "protocol": "websocket",
+        "source_snapshot_id": "SNAP-GOLDEN",
+        "observation_evidence_ids": [
+          "EV-ROUTE-1"
+        ],
+        "status": "observed",
+        "digest": "24456bb823f5d47eda9b4cbf2c1f878543f3f7220804dc059b4b0c11f2e05cf8",
+        "created_at": "2026-11-29T10:00:00+00:00"
+      },
+      "context": {},
+      "expected": {
+        "status": "capability_gap",
+        "technique_id": "websocket.message.authorization"
+      }
+    },
+    {
+      "name": "unmapped-feature-capability-gap",
+      "observation": {
+        "id": "FOBS-f776479e49e088735ca406f3",
+        "schema": "awa-feature-observation/v1",
+        "campaign_id": "CAMP-GOLDEN",
+        "universe_id": "UNI-GOLDEN",
+        "operation_id": "OP-GOLDEN",
+        "input_key": "IN-GOLDEN",
+        "feature_kind": "unmapped_widget",
+        "technique_hint": null,
+        "protocol": "http",
+        "source_snapshot_id": "SNAP-GOLDEN",
+        "observation_evidence_ids": [
+          "EV-ROUTE-1"
+        ],
+        "status": "observed",
+        "digest": "f776479e49e088735ca406f392b7350183fb227654c43555ede83fc8eb2f0d7e",
+        "created_at": "2026-11-29T10:00:00+00:00"
+      },
+      "context": {},
+      "expected": {
+        "status": "capability_gap",
+        "technique_id": "unmapped.unmapped_widget"
+      }
+    },
+    {
+      "name": "recon-planned",
+      "observation": {
+        "id": "FOBS-74ab3f8ea1c5228ade5793c8",
+        "schema": "awa-feature-observation/v1",
+        "campaign_id": "CAMP-GOLDEN",
+        "universe_id": "UNI-GOLDEN",
+        "operation_id": "OP-GOLDEN",
+        "input_key": "IN-GOLDEN",
+        "feature_kind": "open_port",
+        "technique_hint": null,
+        "protocol": "network",
+        "source_snapshot_id": "SNAP-GOLDEN",
+        "observation_evidence_ids": [
+          "EV-ROUTE-1"
+        ],
+        "status": "observed",
+        "digest": "74ab3f8ea1c5228ade5793c8fd67b1c0a11d7126686b136230642c1678bc44c5",
+        "created_at": "2026-11-29T10:00:00+00:00"
+      },
+      "context": {
+        "provider_profiles": {
+          "recon.port_observation": {
+            "ready": true,
+            "proof_eligible": true
+          }
+        },
+        "observations": [
+          "port_state",
+          "protocol_probe"
+        ],
+        "preconditions": [
+          "scope_epoch",
+          "current_http_observation"
+        ]
+      },
+      "expected": {
+        "status": "planned",
+        "technique_id": "recon.port",
+        "plan_kind": "source_candidate"
+      }
+    },
+    {
+      "name": "xss-preparation",
+      "observation": {
+        "id": "FOBS-4120488829193365494cbf94",
+        "schema": "awa-feature-observation/v1",
+        "campaign_id": "CAMP-GOLDEN",
+        "universe_id": "UNI-GOLDEN",
+        "operation_id": "OP-GOLDEN",
+        "input_key": "IN-GOLDEN",
+        "feature_kind": "stored_xss",
+        "technique_hint": null,
+        "protocol": "page",
+        "source_snapshot_id": "SNAP-GOLDEN",
+        "observation_evidence_ids": [],
+        "status": "unknown",
+        "digest": "4120488829193365494cbf94a1f8006a4ec03b6227ada293197d5bd678a36892",
+        "created_at": "2026-11-29T10:00:00+00:00"
+      },
+      "context": {
+        "provider_profiles": {
+          "browser.runtime_observation": {
+            "ready": true,
+            "proof_eligible": true
+          }
+        },
+        "observations": [],
+        "preconditions": [
+          "browser_consumer_context",
+          "actual_input_consumer",
+          "normal_business_assertion"
+        ]
+      },
+      "expected": {
+        "status": "preparation_required",
+        "technique_id": "client.xss.runtime",
+        "missing_context": [
+          "current_observation",
+          "application_trigger_observation",
+          "normal_viewer_control",
+          "attack_viewer_observation"
+        ]
+      }
+    }
+  ]
+}

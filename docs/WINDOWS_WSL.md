@@ -42,7 +42,7 @@ bridge 直接启动固定 `wsl.exe --distribution <name> --cd <package> --exec <
 
 `runtime.probe` 无需项目，只读取 native/WSL 版本、编码、发行版和工具路径。路径存在是 catalog，实际适配仍仅有 HTTP/场景、浏览器/MCP、Yakit 单包与 sqlmap 元数据工作流。没有通用 nmap/nuclei/任意命令执行器。
 
-历史结构化记录曾覆盖 Kali WSL2、Python 3.14.7 和 sqlmap 版本探测。**当前 2.3.0 最终验收没有运行真实 WSL、真实 DSH 桌面或其它操作系统**；仓库中的适配器、合成子进程测试和 CI 定义不能替代这些实机结果。缺 Node 时不能声称 WSL JS AST 或本地 Playwright 可用；可选择有依赖且经当前环境核验的 native 后端或实际 MCP 观察。不会自动安装工具、修改 WSL 网络配置或打开窗口。
+历史结构化记录曾覆盖 Kali WSL2、Python 3.14.7 和 sqlmap 版本探测。**当前 2.5.0 最终验收没有运行真实 WSL、真实 DSH 桌面或其它操作系统**；仓库中的适配器、合成子进程测试和 CI 定义不能替代这些实机结果。缺 Node 时不能声称 WSL JS AST 或本地 Playwright 可用；可选择有依赖且经当前环境核验的 native 后端或实际 MCP 观察。不会自动安装工具、修改 WSL 网络配置或打开窗口。
 
 ## 取消与不确定状态
 

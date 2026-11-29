@@ -54,6 +54,8 @@ cookies*.json
 /backups/
 /recon/
 /reports/
+# Ad-hoc assessment scripts produced while working a target; never part of the plugin.
+/rec/
 *.sqlite*
 *.db
 *.db-wal

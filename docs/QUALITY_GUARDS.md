@@ -1,6 +1,6 @@
 # Quality guards: anti-repeat and report redaction
 
-Version 2.3.0 keeps bounded repeat hints and report redaction checks for two
+Version 2.5.0 keeps bounded repeat hints and report redaction checks for two
 failure modes observed in long assessments:
 
 1. a read-only queue page being inspected repeatedly without any state or

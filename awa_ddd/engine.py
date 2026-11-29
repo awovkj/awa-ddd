@@ -16,7 +16,7 @@ from .scope import normalize_url, require_scope, bind_operation, validate_config
 from .transport import request, response_json, pointer, headers_map
 
 
-TEST_FAMILIES = ("sql_injection", "xss", "ssrf", "xxe", "path_traversal", "command_injection",
+TEST_FAMILIES = ("access_control", "sql_injection", "xss", "ssrf", "xxe", "path_traversal", "command_injection",
                  "template_injection", "deserialization", "file_upload", "business_logic", "generic")
 MAX_OWNERSHIP_CONTEXTS = 16
 MAX_OWNERSHIP_VARIANTS = 16
@@ -236,6 +236,17 @@ def update_project(project, args):
     """
     config = dict(project.config)
     changes = {}
+    supported = {"allow_mutation", "exclude", "coverage_policy", "assessment_mode"}
+    unsupported = sorted(set(args) - supported - {"project_id", "required_assessment_mode"})
+    if unsupported:
+        raise EngineError(
+            "unsupported_fields",
+            "project.update only accepts allow_mutation, exclude, coverage_policy and the explicit "
+            "immutable assessment_mode check; create a derived project for scope or objective changes.",
+            {"unsupported_fields": unsupported, "supported_fields": sorted(supported),
+             "scope_changed": "scope" in unsupported,
+             "next_action": "project.create" if "scope" in unsupported else "action.help",
+             "help_action": "action.help", "help_input": {"name": "project.update"}})
     from .assessment_mode import normalize_mode
     if "assessment_mode" in args and normalize_mode(args["assessment_mode"]) != normalize_mode(config.get("assessment_mode")):
         raise EngineError("assessment_mode_immutable", "Project assessment mode cannot be changed; create a separate project")
@@ -1769,7 +1780,13 @@ def disposition(project,args):
     else:
         item.pop("applicability_receipt_id", None)
     previous = {key: item.get(key) for key in ("status", "reason", "basis", "evidence_ids")}
-    item.update(status=status,reason=reason,basis=args.get("basis"),evidence_ids=evidence_ids)
+    current = {"status": status, "reason": reason, "basis": args.get("basis"),
+               "evidence_ids": evidence_ids}
+    if previous == current:
+        # Exact API retries must not inflate the event ledger or revision. A real
+        # semantic change (including a changed evidence set) still writes normally.
+        return item
+    item.update(current)
     project.put("obligation",item)
     project.event("plan.disposition", {"obligation_id": item["id"], "operation_id": item["operation_id"],
                   "reason_basis": "caller_declaration", "previous": previous,

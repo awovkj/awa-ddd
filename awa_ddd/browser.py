@@ -43,6 +43,14 @@ TRIGGER_STATUSES = {"triggered", "BLOCKED"}
 _SAFE_EXTRA_HEADERS = {"accept", "accept-language", "cache-control", "pragma", "dnt", "sec-gpc"}
 _INTERACTIONS = {"click", "fill", "press"}
 _ACTION_TYPES = _INTERACTIONS | {"wait", "waitForSelector", "waitForDialog", "waitForURL"}
+_WAIT_UNTIL = ("load", "domcontentloaded", "networkidle")
+_NAVIGATION_OUTCOMES = {"navigation_failed", "document_observed_partial", "visited", "blocked_by_policy"}
+_POLICY_BLOCK_REASONS = {
+    "out_of_scope", "initial_url_out_of_scope", "final_url_out_of_scope", "redirect_not_followed",
+    "redirect_out_of_scope", "write_operation_not_authorized", "write_out_of_origin",
+    "write_body_budget_exceeded", "write_slot_budget_exhausted", "request_slot_budget_exhausted",
+    "request_guard_unavailable", "request_guard_timeout", "request_guard_failed", "websocket_disabled",
+}
 
 
 def _terminal_run_status(guard_complete, observation_complete):
@@ -213,11 +221,12 @@ function sameOrigin(raw, base) {
 (async () => {
   const out = { url: spec.url, finalUrl: null, status: null, started_at: new Date().toISOString(),
                 headless: spec.headless !== false, console: [], dialogs: [],
-                network: [], blocked_requests: [], actions: [],
+                network: [], blocked_requests: [], actions: [], navigation_attempted: false,
+                main_document_observed: false, main_document_url: null,
                 requests_attempted: 0, writes_attempted: 0,
                 request_budget: spec.maxRequests, write_budget: spec.maxWrites };
   let browser, context, page, actionIndex = null, requestOccurrence = 0;
-  let requestsAttempted = 0, writesAttempted = 0;
+  let requestsAttempted = 0, writesAttempted = 0, navigationSucceeded = false;
   function block(url, method, reason, extra) {
     if (out.blocked_requests.length < 1000) {
       out.blocked_requests.push({ url, method, reason, action_index: actionIndex, ...extra });
@@ -448,12 +457,16 @@ function sameOrigin(raw, base) {
     });
     context.on('page', attach);
     page = await context.newPage();
+    out.navigation_attempted = true;
     const response = await page.goto(spec.url, { waitUntil: spec.waitUntil || 'domcontentloaded', timeout: spec.timeout || 20000 });
+    navigationSucceeded = true;
     out.status = response ? response.status() : null;
     if (spec.settleMs) await page.waitForTimeout(spec.settleMs);
     guardPage();
     out.title = await page.title();
     out.signals = await collectSignals();
+    out.main_document_observed = true;
+    out.main_document_url = page.url();
     for (let index = 0; index < (spec.actions || []).length; ++index) {
       const action = spec.actions[index];
       const step = { index, action: action.type, selector: action.selector };
@@ -522,8 +535,17 @@ function sameOrigin(raw, base) {
     out.error = String(e.message).split('\n')[0].slice(0, 300);
   } finally {
     if (page) {
-      out.finalUrl = page.url();
-      if (!allowed(out.finalUrl)) out.scope_error = 'final_url_out_of_scope';
+      const current = page.url();
+      // The initial about:blank document is not a redirect and was never in
+      // scope. Preserve the original TLS/navigation failure instead of letting
+      // cleanup replace it with final_url_out_of_scope. Once a navigation did
+      // succeed, later action navigation still receives the full scope check.
+      if (current && current !== 'about:blank') {
+        out.finalUrl = current;
+        if (navigationSucceeded && !allowed(current)) out.scope_error = 'final_url_out_of_scope';
+      } else if (!navigationSucceeded) {
+        out.finalUrl = null;
+      }
     }
     // Everything worth recording is already captured; the remaining time only
     // serves a human watching the window.
@@ -657,6 +679,11 @@ def _navigation_trail(raw):
     and observed. The trail keeps who reached where and at which action.
     """
     trail, seen = [], set()
+    if raw.get("navigation_attempted") is True and raw.get("main_document_observed") is False \
+            and raw.get("status") is None:
+        # The requested locator was attempted, never reached. In particular,
+        # about:blank is not a navigation-trail or page-coverage entity.
+        return trail
 
     def add(value, index):
         if not isinstance(value, str) or not value:
@@ -688,6 +715,115 @@ def _visit_target(raw, page_url):
         if entry["url"] == target:
             return True, entry["action_index"]
     return False, None
+
+
+def _document_observed(project, raw):
+    """Main-document observation is independent of blocked third-party resources."""
+    if not isinstance(raw, dict) or raw.get("scope_error") or raw.get("guard_error"):
+        return False
+    if type(raw.get("status")) is not int or not 200 <= raw["status"] < 300 \
+            or not _valid_signals(raw.get("signals")):
+        return False
+    try:
+        initial = require_scope(project.config, raw.get("url"))
+        final = require_scope(project.config, raw.get("finalUrl"))
+        network = _network(raw)
+        for item in network:
+            request = item.get("request", item)
+            request_url = require_scope(project.config, request["url"])
+            if request_url not in {initial, final} or item.get("blocked") or item.get("error"):
+                continue
+            status = item.get("status", (item.get("response") or {}).get("status"))
+            if status == raw["status"]:
+                return True
+    except (EngineError, AttributeError, KeyError, TypeError, ValueError):
+        return False
+    return False
+
+
+def _policy_blocked(raw):
+    if raw.get("scope_error") or raw.get("guard_error"):
+        return True
+    error = str(raw.get("error") or "")
+    if error in {"initial_url_out_of_scope", "final_url_out_of_scope", "request_guard_unavailable"}:
+        return True
+    return any(isinstance(item, dict) and item.get("reason") in _POLICY_BLOCK_REASONS
+               for item in raw.get("blocked_requests") or [])
+
+
+def _navigation_outcome(project, raw, *, succeeded=None):
+    """Canonical navigation state; observation_status remains its legacy projection."""
+    succeeded = _successful(project, raw) if succeeded is None else succeeded
+    if succeeded:
+        return "visited"
+    if raw.get("scope_error") or raw.get("guard_error"):
+        return "blocked_by_policy"
+    if _document_observed(project, raw):
+        return "document_observed_partial"
+    if _policy_blocked(raw):
+        return "blocked_by_policy"
+    return "navigation_failed"
+
+
+def _failure_category(raw, outcome):
+    if outcome == "visited":
+        return None
+    text = str(raw.get("error") or "").lower()
+    if outcome == "blocked_by_policy":
+        return "browser_policy"
+    if outcome == "document_observed_partial":
+        if raw.get("blocked_requests"):
+            return "subresource_or_action_policy"
+        if raw.get("network_truncated"):
+            return "observation_budget"
+        if any(isinstance(item, dict) and item.get("ok") is False for item in raw.get("actions") or []):
+            return "action_incomplete"
+        return "document_incomplete"
+    if any(token in text for token in ("ssl", "tls", "certificate", "handshake")):
+        return "tls_navigation"
+    if "timeout" in text or "timed out" in text:
+        return "navigation_timeout"
+    return "navigation_error"
+
+
+def _page_diagnostics(project, raw, record, outcome):
+    category = _failure_category(raw, outcome)
+    blocked_documents = blocked_subresources = 0
+    for item in raw.get("blocked_requests") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "document":
+            blocked_documents += 1
+        else:
+            blocked_subresources += 1
+    document_observed = _document_observed(project, raw)
+    diagnostics = {
+        "page_url": record["url"], "navigation_outcome": outcome,
+        "failure_category": category, "main_document_observed": document_observed,
+        "main_document_status": raw.get("status") if document_observed else None,
+        "blocked_document_requests": blocked_documents,
+        "blocked_subresource_requests": blocked_subresources,
+        "failed_actions": sum(isinstance(item, dict) and item.get("ok") is False
+                              for item in raw.get("actions") or []),
+    }
+    if outcome == "visited":
+        return diagnostics, None
+    # The signature is stable across run IDs, timestamps and platform-specific
+    # error prose, but remains page/identity/action specific for upper-layer
+    # retry suppression. Raw values and URLs contribute only to a one-way digest.
+    material = {
+        "page_url": record["url"], "actor_id": record.get("actor_id"),
+        "session_id": record.get("session_id"), "session_generation": record.get("session_generation"),
+        "navigation_outcome": outcome, "failure_category": category,
+        "status": raw.get("status") if type(raw.get("status")) is int else None,
+        "blocked_reasons": sorted({str(item.get("reason")) for item in raw.get("blocked_requests") or []
+                                   if isinstance(item, dict) and item.get("reason")}),
+        "actions": [{"index": item.get("index"), "action": item.get("action", item.get("type")),
+                     "ok": item.get("ok"), "blocked_request_count": item.get("blocked_request_count", 0)}
+                    for item in raw.get("actions") or [] if isinstance(item, dict)],
+    }
+    signature = "BF-" + hashlib.sha256(canonical(material).encode("utf-8")).hexdigest()
+    return diagnostics, signature
 
 
 def _successful(project, raw, *, require_guard=False):
@@ -873,7 +1009,7 @@ def public_metadata(project, record, *, raw=None):
     def collect_locators(value):
         if isinstance(value, dict):
             for key, item in value.items():
-                if key in {"url", "finalUrl", "location", "document_url"} and isinstance(item, str):
+                if key in {"url", "finalUrl", "location", "document_url", "page_url", "main_document_url"} and isinstance(item, str):
                     urls.append((value, key))
                 collect_locators(item)
         elif isinstance(value, list):
@@ -899,7 +1035,11 @@ def public_metadata(project, record, *, raw=None):
                    "blocked_reason", "page_adoption", "page_adoption_error", "next_action", "run_status", "error_code", "effect",
                    "allow_write", "target_origin", "action_count", "dispatch_attempted", "request_signature", "credential_signature",
                    "actor_signature", "credential_header_names", "redaction_context_required", "redaction_context_available",
-                   "redaction_context_checked", "redaction_context_sha256", "source_file_sha256", "headless", "network_truncated"}
+                   "redaction_context_checked", "redaction_context_sha256", "source_file_sha256", "headless", "network_truncated",
+                   "navigation_outcome", "navigation_attempted", "main_document_observed", "main_document_url",
+                   "page_diagnostics", "page_coverage_eligible", "failure_signature", "failure_category",
+                   "duplicate_failure", "previous_failure_visit_id", "blocked_document_requests",
+                   "blocked_subresource_requests", "failed_actions", "main_document_status", "page_url"}
 
     def safe_key(key):
         return key if key in schema_keys else redactor.prose(key, 160)
@@ -953,7 +1093,7 @@ def public_metadata(project, record, *, raw=None):
                 public_key = safe_key(key)
                 if public_key not in sanitized:
                     continue
-                if key in {"url", "finalUrl", "location", "document_url"} and isinstance(item, str):
+                if key in {"url", "finalUrl", "location", "document_url", "page_url", "main_document_url"} and isinstance(item, str):
                     sanitized[public_key] = locator(item)
                     if sanitized[public_key] != item:
                         sanitized[public_key + "_redacted"] = True
@@ -976,7 +1116,7 @@ def public_metadata(project, record, *, raw=None):
         known_ids.update(item["id"] for item in page.get("functions", []) if isinstance(item, dict) and isinstance(item.get("id"), str))
     handle_keys = {"id", "project_id", "session_id", "actor_id", "operation_id", "obligation_id", "resource_id",
                    "evidence_id", "decision_id", "finding_id", "candidate_id", "page_id", "function_id", "run_id",
-                   "visit_id", "page_visit_id", "checkpoint_id", "finalization_id", "planned_page_visit_id"}
+                   "visit_id", "page_visit_id", "previous_failure_visit_id", "checkpoint_id", "finalization_id", "planned_page_visit_id"}
 
     def restore_handles(original, sanitized):
         if isinstance(original, dict) and isinstance(sanitized, dict):
@@ -1001,7 +1141,7 @@ def public_metadata(project, record, *, raw=None):
     # Ledger handles/digests are control data, even when a custom identity header
     # happens to equal an actor ID. Raw observation fields remain private.
     for key in ("id", "run_id", "artifact_path", "sha256", "session_id", "actor_id", "created_at", "started_at", "finished_at", "completed_at", "source_file_sha256",
-                "request_signature", "credential_signature", "actor_signature",
+                "request_signature", "credential_signature", "actor_signature", "failure_signature",
                 "screenshot", "screenshot_sha256", "html", "html_sha256", "after_actions_html", "after_actions_html_sha256"):
         if key in record:
             public[key] = record[key]
@@ -1018,6 +1158,10 @@ def public_metadata(project, record, *, raw=None):
                              if isinstance(item, dict) and isinstance(item.get("id"), str)})
     safe_codes = {"kind": {"page_visit", "browser"}, "source": {"local_playwright", "imported_mcp"},
                   "trust": {"observed_render", "imported_mcp"}, "observation_status": {"visited", "BLOCKED"},
+                  "navigation_outcome": _NAVIGATION_OUTCOMES,
+                  "failure_category": {"browser_policy", "subresource_or_action_policy", "observation_budget",
+                                       "action_incomplete", "document_incomplete", "tls_navigation",
+                                       "navigation_timeout", "navigation_error"},
                   "status": {"running", "interrupted", "succeeded", "failed"}, "method": {"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"},
                   "action": _ACTION_TYPES, "type": _ACTION_TYPES | {"alert", "confirm", "prompt", "log", "error"},
                   "effect": {"read_only", "test_resource_write"}, "visit_status": {"visited", "BLOCKED"},
@@ -1103,6 +1247,7 @@ def _record_observation(project, raw, visit_id, source, *, session=None, actor=N
         project, raw,
         require_guard=source == "local_playwright" and run_id is not None,
     )
+    outcome = _navigation_outcome(project, raw, succeeded=succeeded)
     network = _network(raw)
     record = {
         "id": visit_id, "kind": "page_visit", "url": raw["url"], "finalUrl": raw.get("finalUrl"),
@@ -1112,6 +1257,7 @@ def _record_observation(project, raw, visit_id, source, *, session=None, actor=N
         "write_requests": raw.get("write_requests") or [],
         "write_authorized": bool(raw.get("write_authorized")),
         "navigation_trail": _navigation_trail(raw),
+        "navigation_outcome": outcome, "page_coverage_eligible": outcome == "visited",
         "network_count": len(network), "requests_attempted": raw.get("requests_attempted", 0),
         "writes_attempted": raw.get("writes_attempted", 0),
         "request_budget": raw.get("request_budget"), "write_budget": raw.get("write_budget"),
@@ -1128,9 +1274,23 @@ def _record_observation(project, raw, visit_id, source, *, session=None, actor=N
                     if source == "imported_mcp" else "All requests were subject to browser scope and method guards.")),
     }
     for key in ("error", "scope_error", "guard_error", "headless", "afterActions", "network_truncated",
-                "source_meta", "started_at", "completed_at"):
+                "source_meta", "started_at", "completed_at", "navigation_attempted",
+                "main_document_observed", "main_document_url"):
         if key in raw:
             record[key] = raw[key]
+    diagnostics, failure_signature = _page_diagnostics(project, raw, record, outcome)
+    record["page_diagnostics"] = diagnostics
+    if failure_signature:
+        record["failure_signature"] = failure_signature
+        record["failure_category"] = diagnostics["failure_category"]
+        previous = next((visit for visit in reversed(project.list("page_visit"))
+                         if visit.get("failure_signature") == failure_signature
+                         and visit.get("url") == record["url"]
+                         and all(visit.get(key) == record.get(key)
+                                 for key in ("actor_id", "session_id", "session_generation"))), None)
+        if previous is not None:
+            record["duplicate_failure"] = True
+            record["previous_failure_visit_id"] = previous["id"]
     if not succeeded:
         record["blocked_reason"] = str(raw.get("error") or raw.get("scope_error")
                                        or (raw.get("blocked_requests") or [{}])[0].get("reason")
@@ -1153,6 +1313,8 @@ def _record_observation(project, raw, visit_id, source, *, session=None, actor=N
         project.event("browser.imported_mcp" if source == "imported_mcp" else "browser.visited",
                       {"visit_id": visit_id, "url": record["url"], "status": record["status"],
                        "observation_status": record["observation_status"], "source": source,
+                       "navigation_outcome": outcome, "page_diagnostics": diagnostics,
+                       **({"failure_signature": failure_signature} if failure_signature else {}),
                        "artifact_path": path, "sha256": digest,
                        "actor_id": record["actor_id"], "session_id": record["session_id"],
                        "session_generation": record["session_generation"],
@@ -1185,8 +1347,12 @@ def visit(project, args):
         raise EngineError("browser_arguments", "headless must be a boolean")
     hold_ms = _number(args, "hold_ms", 0 if headless else 1500, 300000, minimum=0)
     wait_until = args.get("wait_until", "domcontentloaded")
-    if wait_until not in {"domcontentloaded", "load", "networkidle"}:
-        raise EngineError("browser_arguments", "Unsupported wait_until")
+    if wait_until not in _WAIT_UNTIL:
+        detail = "; commit is not supported by browser.visit" if wait_until == "commit" else ""
+        raise EngineError("browser_arguments",
+                          "wait_until must be exactly one of load, domcontentloaded, networkidle" + detail,
+                          {"field": "wait_until", "allowed_values": list(_WAIT_UNTIL),
+                           "unsupported_value": wait_until if isinstance(wait_until, str) else None})
     if "allow_write" in args and not isinstance(args["allow_write"], bool):
         raise EngineError("browser_arguments", "allow_write must be a boolean")
     extra, session_headers, session_origin, credentials, session, actor = _browser_identity(project, args, url)
@@ -1371,7 +1537,10 @@ def visit(project, args):
         status = _terminal_run_status(guard_complete, saved["complete"])
         run.update(status=status, finished_at=now(),
                    page_visit_id=visit_id, artifact_path=saved["artifact_path"], sha256=saved["sha256"],
-                   observation_status=saved["observation_status"])
+                   observation_status=saved["observation_status"],
+                   navigation_outcome=saved["navigation_outcome"],
+                   page_diagnostics=saved["page_diagnostics"],
+                   **{key: saved[key] for key in ("failure_signature", "failure_category") if key in saved})
         if guard_complete and not saved["complete"]:
             run.update(error_code="browser_observation_incomplete", next_action="run.inspect")
         project.put("run", run)
@@ -1485,7 +1654,7 @@ def adopt_visit(project, args):
         _, raw = _verified_visit(project, identity, visit_record["url"])
         origins, _ = _adoption_history(project)
         if not _adoption_origin_matches(visit_record, origins.get(identity)):
-            raise EngineError("page_evidence_invalid", "Browser provenance differs from the original recorded observation")
+            raise _origin_failure(visit_record, origins.get(identity))
         trail = _navigation_trail(raw)
         if args.get("url") is not None:
             selected = require_scope(project.config, args["url"])
@@ -1545,34 +1714,90 @@ def _visit_reference(args):
     return identity
 
 
+def _page_evidence_failure(diagnostic_code, message, *, code="page_evidence_invalid", **details):
+    # The host bridge intentionally allowlists structured details. Keep the
+    # stable subcode in the safe message too, so MCP callers retain the category.
+    return EngineError(code, diagnostic_code + ": " + message, {"diagnostic_code": diagnostic_code, **details})
+
+
+def _origin_failure(visit, event):
+    if not isinstance(event, dict):
+        diagnostic = "page_evidence_source_missing"
+        message = "The original browser source event is missing"
+    elif event.get("sha256") != visit.get("sha256") or event.get("artifact_path") != visit.get("artifact_path"):
+        diagnostic = "page_evidence_digest_mismatch"
+        message = "Browser source digest or artifact binding differs from the original observation"
+    else:
+        diagnostic = "page_evidence_source_mismatch"
+        message = "Browser provenance differs from the original recorded observation"
+    return _page_evidence_failure(diagnostic, message, page_visit_id=visit.get("id"))
+
+
 def _verified_visit(project, identity, page_url, *, origin_events=None):
     visit_record = project.get("page_visit", identity)
     if visit_record.get("kind") != "page_visit" or visit_record.get("source") not in {"local_playwright", "imported_mcp"}:
-        raise EngineError("page_evidence_invalid", "A recorded browser observation is required")
-    raw = project.read_artifact(visit_record)
+        raise _page_evidence_failure("page_evidence_source_invalid", "A recorded browser observation is required",
+                                     page_visit_id=identity)
+    if not isinstance(visit_record.get("artifact_path"), str) or not isinstance(visit_record.get("sha256"), str):
+        raise _page_evidence_failure("page_evidence_digest_missing", "Page visit artifact path and digest are required",
+                                     page_visit_id=identity)
+    try:
+        raw = project.read_artifact(visit_record)
+    except EngineError as exc:
+        diagnostic = "page_evidence_digest_missing" if exc.code == "evidence_missing" else \
+            "page_evidence_digest_mismatch" if exc.code == "evidence_changed" else "page_evidence_digest_unreadable"
+        raise _page_evidence_failure(diagnostic, "The original page visit artifact is missing or fails digest validation",
+                                     page_visit_id=identity, artifact_error=exc.code) from exc
+    if not isinstance(raw, dict):
+        raise _page_evidence_failure("page_evidence_metadata_invalid", "Page visit artifact must contain an observation object",
+                                     page_visit_id=identity)
     url = require_scope(project.config, page_url)
+    expected_outcome = _navigation_outcome(project, raw)
     found, arrival_index = _visit_target(raw, url)
+    if not found and expected_outcome != "visited":
+        raise _page_evidence_failure("page_visit_incomplete",
+                                     "The requested page has no complete visited document to adopt",
+                                     code="page_visit_incomplete", page_visit_id=identity,
+                                     navigation_outcome=expected_outcome,
+                                     failure_signature=visit_record.get("failure_signature"))
     if not found:
         # Preserve the original exact-URL check message for genuinely unrelated
         # pages, but name the URLs that were actually reached so SPA redirects are
         # diagnosable instead of an opaque mismatch.
         reached = ", ".join(entry["url"] for entry in _navigation_trail(raw)[:6])
         raise EngineError("page_visit_binding",
-                          "Page visit URL does not match the registered page; this visit reached: " + reached)
+                          "Page visit URL does not match the registered page; this visit reached: " + reached,
+                          {"diagnostic_code": "page_specific_navigation_binding", "page_url": url})
     if normalize_url(visit_record.get("url")) not in {entry["url"] for entry in _navigation_trail(raw)}:
-        raise EngineError("page_visit_binding", "Page visit record URL is not part of the original navigation trail")
+        raise EngineError("page_visit_binding", "Page visit record URL is not part of the original navigation trail",
+                          {"diagnostic_code": "page_specific_navigation_binding", "page_url": url})
     # All coverage-bearing fields must still agree with the digested original.
-    for key in ("finalUrl", "status", "signals", "actions", "blocked_requests", "write_requests"):
+    for key in ("finalUrl", "status", "signals", "actions", "blocked_requests", "write_requests",
+                "navigation_attempted", "main_document_observed", "main_document_url"):
         default = [] if key in {"actions", "blocked_requests", "write_requests"} else None
         if visit_record.get(key, default) != raw.get(key, default):
-            raise EngineError("page_evidence_invalid", "Page visit metadata differs from the original observation")
+            raise _page_evidence_failure("page_evidence_metadata_mismatch",
+                                         "Page visit metadata differs from the original observation",
+                                         page_visit_id=identity, field=key)
     for key in ("started_at", "completed_at"):
         if key in visit_record or key in raw:
             if visit_record.get(key) != raw.get(key):
-                raise EngineError("page_evidence_invalid", "Page visit timing differs from the original observation")
+                raise _page_evidence_failure("page_evidence_timing_mismatch",
+                                             "Page visit timing differs from the original observation",
+                                             page_visit_id=identity, field=key)
+    if "navigation_trail" not in visit_record and raw.get("navigation_attempted") is True:
+        raise _page_evidence_failure("page_evidence_navigation_trail_missing",
+                                     "Native page visit navigation trail metadata is missing", page_visit_id=identity)
     if "navigation_trail" in visit_record and visit_record.get("navigation_trail") != _navigation_trail(raw):
-        raise EngineError("page_evidence_invalid", "Page visit navigation trail differs from the original observation")
+        raise _page_evidence_failure("page_evidence_navigation_trail_mismatch",
+                                     "Page visit navigation trail differs from the original observation",
+                                     page_visit_id=identity)
+    if "navigation_outcome" in visit_record and visit_record.get("navigation_outcome") != expected_outcome:
+        raise _page_evidence_failure("page_evidence_metadata_mismatch",
+                                     "Page visit navigation outcome differs from the original observation",
+                                     page_visit_id=identity, field="navigation_outcome")
     if not visit_record.get("complete") or visit_record.get("observation_status") != "visited" \
+            or expected_outcome != "visited" \
             or not _successful(
                 project,
                 raw,
@@ -1581,11 +1806,15 @@ def _verified_visit(project, identity, page_url, *, origin_events=None):
                     and visit_record.get("run_id") is not None
                 ),
             ):
-        raise EngineError("page_visit_incomplete", "A successful, unblocked page observation is required")
+        raise _page_evidence_failure("page_visit_incomplete",
+                                     "A complete visited main document is required; failed or partial observations cannot be adopted",
+                                     code="page_visit_incomplete", page_visit_id=identity,
+                                     navigation_outcome=expected_outcome,
+                                     failure_signature=visit_record.get("failure_signature"))
     if origin_events is None:
         origin_events, _ = _adoption_history(project)
     if not _adoption_origin_matches(visit_record, origin_events.get(identity)):
-        raise EngineError("page_evidence_invalid", "Browser provenance differs from the original recorded observation")
+        raise _origin_failure(visit_record, origin_events.get(identity))
     _network(raw)
     return visit_record, raw
 
@@ -1748,7 +1977,7 @@ def _mark(project, args):
         else:
             origins, _ = _adoption_history(project)
             if not _adoption_origin_matches(visit_record, origins.get(identity)):
-                raise EngineError("page_evidence_invalid", "Browser provenance differs from the original recorded observation")
+                raise _origin_failure(visit_record, origins.get(identity))
             valid = validated_adoptions(project, visits=[visit_record])
             reference = _adoption_reference(visit_record, page)
             archive_changed = reference not in valid
@@ -1804,6 +2033,10 @@ def _coverage_reference(project, page, entry, function=False):
             _verified_action(raw, entry.get("action_index"))
         return None
     except (EngineError, OSError, ValueError, TypeError, KeyError) as exc:
+        # Coverage historically exposed evidence_changed/evidence_missing. Keep
+        # that reason stable while adopt/mark receive the richer diagnostic.
+        if getattr(exc, "details", {}).get("artifact_error") in {"evidence_changed", "evidence_missing"}:
+            return exc.details["artifact_error"]
         return getattr(exc, "code", "page_evidence_invalid")
 
 

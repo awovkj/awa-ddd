@@ -1134,8 +1134,12 @@ def review(project, args):
         inventory = completeness._inventory(project, evaluated)
         checklist = {row["id"]: row for row in completeness._checklist(inventory)}
         row = checklist.get(identity)
-        if row is None and status == "reopen":
-            prior = next((item for item in reversed(project.list("closure_review")) if item["checklist_id"] == identity), None)
+        if row is None:
+            # An already archived item intentionally disappears from the active
+            # checklist. Its immutable review remains replayable, but only after
+            # all source/material gates below have been revalidated.
+            prior = next((item for item in reversed(project.list("closure_review"))
+                          if item["checklist_id"] == identity), None)
             if prior:
                 row = {"kind": prior["kind"], "source_id": prior["source_id"]}
         if not row or row["kind"] not in REVIEW_LISTS:
@@ -1179,16 +1183,64 @@ def review(project, args):
             if status == "reviewed" and contexts else []
         if kind == "unassessed_observation" and status == "reviewed":
             engine.verify_current_evidence(project, item["id"])
+        source_signature = _source_signature(project, kind, item)
+        support_signature = _digest("SP", support)
+        prior = next((row for row in reversed(project.list("closure_review"))
+                      if row.get("checklist_id") == identity and row.get("kind") == kind
+                      and row.get("source_id") == source_id and row.get("status") == status
+                      and row.get("reviewer") == reviewer and row.get("reason") == reason
+                      and row.get("source_signature") == source_signature
+                      and row.get("support_signature") == support_signature
+                      and row.get("evidence_ids") == support_ids
+                      and row.get("readback_bindings") == bindings), None)
+        if prior is not None:
+            updated = engine.evaluate_coverage(project)
+            return _public(project, {"review": prior, "continuation": updated["continuation"],
+                "completion": updated["completion"], "requests_sent": 0,
+                "security_obligations_closed": 0, "idempotent": True, "events_written": 0})
         record = {"id": project.id("CR"), "checklist_id": identity, "kind": kind, "source_id": source_id,
-                  "source_signature": _source_signature(project, kind, item), "support_signature": _digest("SP", support),
+                  "source_signature": source_signature, "support_signature": support_signature,
                   "status": status, "reviewer": reviewer, "reason": reason, "evidence_ids": support_ids,
                   "readback_bindings": bindings, "created_at": now()}
         project.put("closure_review", record, create_only=True)
         project.event("plan.review", {"review_id": record["id"], "checklist_id": identity, "status": status})
         updated = engine.evaluate_coverage(project)
         public = _public(project, {"review": record, "continuation": updated["continuation"], "completion": updated["completion"],
-            "requests_sent": 0, "security_obligations_closed": 0})
+            "requests_sent": 0, "security_obligations_closed": 0, "idempotent": False, "events_written": 1})
     return public
+
+
+def review_batch(project, args):
+    """Bounded administrative review batch; each row keeps every individual gate.
+
+    A failure is returned for that item only and does not weaken the next item's
+    source, material, readback or browser checks. The batch never closes security
+    obligations and never replays a request.
+    """
+    items = args.get("items")
+    if not isinstance(items, list) or not 1 <= len(items) <= 50:
+        raise EngineError("closure_review", "items must contain 1..50 administrative review objects")
+    results = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            results.append({"index": index, "ok": False,
+                            "error": {"code": "closure_review", "message": "review item must be an object"}})
+            continue
+        payload = {key: value for key, value in item.items() if key not in {"project_id", "required_assessment_mode"}}
+        try:
+            result = review(project, payload)
+            results.append({"index": index, "ok": True,
+                            "checklist_id": payload.get("checklist_id"), "review": result.get("review"),
+                            "idempotent": result.get("idempotent", False)})
+        except EngineError as exc:
+            results.append({"index": index, "ok": False, "checklist_id": payload.get("checklist_id"),
+                            "error": {"code": exc.code, "message": str(exc),
+                                      "details": exc.details if exc.details else None}})
+    return {"items": results, "total": len(results),
+            "succeeded": sum(row["ok"] for row in results),
+            "failed": sum(not row["ok"] for row in results),
+            "requests_sent": 0, "security_obligations_closed": 0,
+            "note": "Each item retains its own current source/material/readback/browser gate; this batch is administrative only."}
 
 
 def finalize(project, args):

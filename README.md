@@ -1,6 +1,8 @@
 # awa-ddd
 
-本工作区的 2.4.0 **候选版本**是 DeepSeek Harness（dsh）的原生、证据驱动安全评估插件。它将攻击面宇宙、假设、冻结测试配方、durable 执行、证据与多维覆盖存入本地 SQLite。默认 `assessmentModel:v1` 提供 10 组、75 个动作；`assessmentModel:v2` 注册 6 组、48 个 Campaign 动作（`awa_campaign/awa_recon/awa_test/awa_review/awa_report/awa_admin`），以“Universe → Hypothesis → TestRecipe → TestRun → Finding/CoverageClaim”驱动下一轮测试。模型沿用 dsh 运行时，不另接模型供应商。
+本工作区的 2.5.0 **候选版本**是 DeepSeek Harness（dsh）的原生、证据驱动安全评估插件。它将攻击面宇宙、假设、冻结测试配方、durable 执行、证据与多维覆盖存入本地 SQLite。默认 `assessmentModel:v1` 提供 10 组、90 个动作；`assessmentModel:v2` 注册 6 组、含 Campaign/技术包/受控 Provider/环境动作，以“Universe → Hypothesis → TestRecipe → TestRun → Finding/CoverageClaim”驱动下一轮测试。模型沿用 dsh 运行时，不另接模型供应商。
+
+2.5.0 按 [优化升级方案](docs/OPTIMIZATION-UPGRADE-20261129.md) 落地技术包、受控 Provider 与证据闭环：版本化 `EngagementDirective`（objective 与用户排除）、`DiscoveryManifest` 九类 facet/七波次/`ReconCompletenessGate`/`discovery_epoch` 与 capture-once、reviewed `TechniquePack`（33 项技术 + Evidence Card + FeatureObservation 路由）、`ProviderJob`/`ManagedTransport` 的预算/范围/远端未知语义、`EnvironmentSession` 四层证据、FindingChain 与 draft/final claim lint。同时修复 severity cap、inconclusive 口径、外部回执归属、交换复核、Campaign active 查询与 cursor CAS、`project.update` 静默 no-op，并新增访问控制三身份 Recipe、`plan.review_batch`、`project.workbench`。**主动 Provider、真实 OpenVPN 与宿主 shell 出站钩子仍未启用**，缺口见 [2.5.0 说明](docs/UPGRADE-20261129-TECHNIQUE-PROVIDER.md#5-仍未闭合的缺口明确保留)。
 
 2.4.0 针对证明与执行完整性完成专项加固：离线 verify 必须绑定原始 run/step/control/evidence，fixture 使用跨进程 CAS/fence 和真实读回，新增 6 个证据驱动 fixture 动作及公开 `campaign.review_frontier`；Campaign 使用原始 revision 防双交付，Universe 增量推进使旧完成授权失效，迁移支持原子 apply 与 rollback→reapply。自动写配方只派发单次攻击写，其余控制明确未观察。浏览器写默认关闭，外部工具仅接受管理员固定路径/摘要，TscanPlus 缺终态保持 unknown。公开响应查询/覆盖变量按组件编码，仓库不再跟踪评估 session、靶场和报告工件。详见 [2.4.0 加固说明](docs/UPGRADE-20261122-HARDENING.md)。
 
@@ -62,7 +64,7 @@ dsh-purge 的随包核心保留 MIT 许可、版权和逐文件 SHA-256 来源�
 
 ## 使用
 
-以下插件配置和 `awa_*` 工具示例适用于**独立安装 awa-ddd 2.3.0**。dsh-purge 1.8.0 用户直接使用当前靶标的原生评估入口，按 [内置使用流程](docs/INTEGRATION-DSH-PURGE.md#dsh-purge-180-原生使用流程) 操作。独立插件和新版 dsh-purge 各自持有自己的项目数据；旧独立项目、路径设置及 binding 资料不自动成为新版 dsh-purge 的内部上下文。
+以下插件配置和 `awa_*` 工具示例适用于**独立安装 awa-ddd 2.5.0**。dsh-purge 1.8.0 用户直接使用当前靶标的原生评估入口，按 [内置使用流程](docs/INTEGRATION-DSH-PURGE.md#dsh-purge-180-原生使用流程) 操作。独立插件和新版 dsh-purge 各自持有自己的项目数据；旧独立项目、路径设置及 binding 资料不自动成为新版 dsh-purge 的内部上下文。
 
 需要 Node.js 22.19+、Python 3.10+；本地浏览器还需可用 playwright-core 与 Chromium。dsh SDK 作为宿主 peer dependency 提供，插件不携带第二份 SDK。
 
@@ -238,7 +240,7 @@ Kali 可选配置：
     timeoutMs: 120000
 ```
 
-仓库只保留 WSL 适配代码、历史结构化记录和测试边界；**本轮 2.3.0 最终验收没有重跑真实 Kali WSL2、真实 DSH 桌面或其它操作系统**。历史记录中的 Python、sqlmap 或工具目录结果不能作为当前主机 fresh clone 的通行证。nmap、nuclei、nikto、ffuf 等没有通用执行适配，目录探测不算“已接入扫描”；缺依赖时也不能把 WSL JS AST、浏览器或 Yakit 能力说成可用。需要浏览器时使用满足依赖并经当前环境核验的 native 后端或实际 MCP 输出。
+仓库只保留 WSL 适配代码、历史结构化记录和测试边界；**本轮 2.5.0 最终验收没有重跑真实 Kali WSL2、真实 DSH 桌面或其它操作系统**。历史记录中的 Python、sqlmap 或工具目录结果不能作为当前主机 fresh clone 的通行证。nmap、nuclei、nikto、ffuf 等没有通用执行适配，目录探测不算“已接入扫描”；缺依赖时也不能把 WSL JS AST、浏览器或 Yakit 能力说成可用。需要浏览器时使用满足依赖并经当前环境核验的 native 后端或实际 MCP 输出。
 
 WSL 不自动把 Windows `127.0.0.1` 改成网关，不能据此绕开 scope；Windows/WSL 项目目录应隔离，勿跨 OS 并发打开同一 SQLite。详见 [编码与 WSL 工作流](docs/WINDOWS_WSL.md)。
 
@@ -263,7 +265,7 @@ npm run pack:check
 
 Windows PowerShell 可将 `npm` 换为 `npm.cmd`。以上检查在源码或打包文档变化后应重新运行。`pack:check` 会在已忽略的 `.validation` 目录内生成和提取本轮包，并写入 `.validation/package-check.json`。只有 `schema_version:1`、`result:passed`、`record_finalized:true`、`source_frozen:true`、`archive_membership_exact:true`、`final_packlist_unique:true`，且 `git_head`、`release_source_fingerprint` 完整，`.validation/package-check.lock` 与 `.validation/package-check.running.json` 均不存在时，才能采用该记录。旧 `commit_status` 仅表示验证记录落盘，不是 Git commit 或签名。归档保存在 `.validation/archives/<run_id>/`，从记录的 `archive_path` 取得实际包，并核对 `archive_sha256` 和当前源码摘要；安装核对示例见 [宿主契约](docs/HOST_CONTRACT.md#build-test-and-installation)。
 
-安装时只能使用 production freeze 后本次生成的、已验证的包，再由用户在选择的 dsh profile 中安装并重载；awa-ddd 不自动改写桌面配置或存量评估库。当前代码提供 75 个动作，Playwright/TscanPlus 保留既有授权与证明边界。本机历史备份、验收 fixture、日志和 tarball 不属于源码发行或 fresh clone 的运行/验证依赖；历史验收说明也不等于当前检查通过。
+安装时只能使用 production freeze 后本次生成的、已验证的包，再由用户在选择的 dsh profile 中安装并重载；awa-ddd 不自动改写桌面配置或存量评估库。当前代码提供 90 个 V1 动作，Playwright/TscanPlus 保留既有授权与证明边界。本机历史备份、验收 fixture、日志和 tarball 不属于源码发行或 fresh clone 的运行/验证依赖；历史验收说明也不等于当前检查通过。
 
 需要手工 `npm pack` 时先完成上述验证，再把输出放入已忽略的 `dist` 新目录：
 

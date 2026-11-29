@@ -34,11 +34,12 @@ KINDS = {
     "route_source": "v2_route_source",
     "event": "v2_event",
     "execution_dispatch": "v2_execution_dispatch",
+    "universe_page": "v2_universe_page",
 }
 IMMUTABLE = {
     "universe", "recipe", "review", "checkpoint", "migration", "legacy_evaluation",
     "event", "applicability_receipt", "proof_receipt", "frontier_receipt",
-    "completion_acceptance", "execution_dispatch",
+    "completion_acceptance", "execution_dispatch", "universe_page",
 }
 INDEX_KEYS = {
     "campaign": ("state", "model"),
@@ -95,6 +96,8 @@ class Repository:
             fail("v2_read_only", "Shadow repository is read-only")
         if not isinstance(record, dict) or not isinstance(record.get("id"), str):
             fail("v2_repository_record", "Records require a nonempty ID")
+        if kind == "universe":
+            record = self._store_universe(record)
         self._ensure_index()
         entity_kind = self._kind(kind)
         keys = index if index is not None else INDEX_KEYS.get(kind, ())
@@ -110,6 +113,40 @@ class Repository:
                     "INSERT OR REPLACE INTO v2_entity_index(kind,key,value,id) VALUES(?,?,?,?)",
                     (entity_kind, key, canonical(value), record["id"]))
         return record
+
+    def _store_universe(self, universe):
+        """Persist a Universe as one bounded manifest plus immutable child pages.
+
+        A Universe that fits the single-record budget keeps its exact previous
+        layout, so existing projects and readers are unchanged.  An oversized one
+        is split losslessly instead of being rejected at write time.
+        """
+        from .universe import (UNIVERSE_SERIALIZATION, require_storage_budget,
+                               serialize_universe)
+        try:
+            require_storage_budget(universe)
+        except EngineError as exc:
+            if exc.code != "record_budget":
+                raise
+            envelope = serialize_universe(universe)
+            for child in envelope["children"]:
+                self.project.put(self._kind("universe_page"), child, create_only=True)
+            return envelope["manifest"]
+        return universe
+
+    def _load_universe(self, record):
+        from .universe import UNIVERSE_SERIALIZATION, deserialize_universe
+        if not isinstance(record, dict) or record.get("serialization") != UNIVERSE_SERIALIZATION \
+                or not isinstance(record.get("collections"), dict):
+            return record
+        entity_kind = self._kind("universe_page")
+        with self.project._lock:
+            rows = self.connection.execute(
+                "SELECT document FROM entities WHERE kind=? AND "
+                "json_extract(document,'$.universe_id')=? ORDER BY id",
+                (entity_kind, record["id"])).fetchall()
+        return deserialize_universe(record, [json.loads(row[0]) for row in rows])
+
 
     def get_revision(self, kind, identity):
         return self.project.get_revision(self._kind(kind), identity)
@@ -156,7 +193,10 @@ class Repository:
         return row
 
     def get(self, kind, identity, required=True):
-        return self.project.get(self._kind(kind), identity, required=required)
+        record = self.project.get(self._kind(kind), identity, required=required)
+        if kind == "universe" and record is not None:
+            return self._load_universe(record)
+        return record
 
     def list(self, kind, *, where=None, offset=0, limit=None):
         entity_kind = self._kind(kind)

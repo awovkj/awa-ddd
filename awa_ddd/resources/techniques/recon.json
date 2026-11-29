@@ -1,0 +1,305 @@
+{
+  "schema": "awa-technique-pack/v1",
+  "pack_id": "recon-core",
+  "version": "1.0.0",
+  "source_skill": "attack-surface-recon",
+  "source_digest": "b2bd4bfa70e8aaef030568a571ec0d920a5be2dfe6702fcc9f328f62321f01b8",
+  "reviewer": "awa-security-domain-review",
+  "lifecycle": "reviewed",
+  "reviewed_at": "2026-11-29T10:00:00+00:00",
+  "description": "Recon observations produce source candidates, never Finding-family hypotheses.",
+  "source_refs": [
+    "skill://attack-surface-recon"
+  ],
+  "techniques": [
+    {
+      "technique_id": "recon.port",
+      "family": null,
+      "security_property": "port_observation",
+      "protocols": [
+        "network"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "open_port",
+          "service_banner"
+        ],
+        "keywords": [
+          "port",
+          "service"
+        ]
+      },
+      "required_observations": [
+        "port_state",
+        "protocol_probe"
+      ],
+      "preconditions": [
+        "scope_epoch",
+        "current_http_observation"
+      ],
+      "missing_context": [
+        "scope_epoch",
+        "current_http_observation"
+      ],
+      "provider_profiles": [
+        "recon.port_observation"
+      ],
+      "controls": [
+        "sensitivity"
+      ],
+      "oracle": {
+        "type": "observation",
+        "version": "1",
+        "expected_observation": "A source-bound observation updates Source/Universe/KnownCase candidates only; it never confirms a Finding."
+      },
+      "proof_scope": "source_candidate",
+      "not_proof": [
+        "finding",
+        "vulnerability_confirmation",
+        "coverage_closure"
+      ],
+      "severity_cap": null,
+      "stop_scope": "operation",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "attack-surface-recon",
+          "locator": "skill://attack-surface-recon#port-observation",
+          "digest": "b2bd4bfa70e8aaef030568a571ec0d920a5be2dfe6702fcc9f328f62321f01b8",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: open_port, service_banner",
+        "Protocols: network"
+      ],
+      "success_observation": "A source-bound observation updates Source/Universe/KnownCase candidates only; it never confirms a Finding.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at operation scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "recon.fingerprint",
+      "family": null,
+      "security_property": "fingerprint_observation",
+      "protocols": [
+        "http",
+        "page"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "technology_fingerprint"
+        ],
+        "keywords": [
+          "fingerprint",
+          "server",
+          "framework"
+        ]
+      },
+      "required_observations": [
+        "response_fingerprint",
+        "source_snapshot"
+      ],
+      "preconditions": [
+        "scope_epoch",
+        "current_http_observation"
+      ],
+      "missing_context": [
+        "scope_epoch",
+        "current_http_observation"
+      ],
+      "provider_profiles": [
+        "recon.fingerprint_observation"
+      ],
+      "controls": [
+        "sensitivity"
+      ],
+      "oracle": {
+        "type": "observation",
+        "version": "1",
+        "expected_observation": "A source-bound observation updates Source/Universe/KnownCase candidates only; it never confirms a Finding."
+      },
+      "proof_scope": "source_candidate",
+      "not_proof": [
+        "finding",
+        "vulnerability_confirmation",
+        "coverage_closure"
+      ],
+      "severity_cap": null,
+      "stop_scope": "operation",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "attack-surface-recon",
+          "locator": "skill://attack-surface-recon#fingerprint-observation",
+          "digest": "b2bd4bfa70e8aaef030568a571ec0d920a5be2dfe6702fcc9f328f62321f01b8",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: technology_fingerprint",
+        "Protocols: http, page"
+      ],
+      "success_observation": "A source-bound observation updates Source/Universe/KnownCase candidates only; it never confirms a Finding.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at operation scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "recon.directory",
+      "family": null,
+      "security_property": "directory_observation",
+      "protocols": [
+        "http",
+        "page"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "directory_candidate"
+        ],
+        "keywords": [
+          "directory",
+          "path",
+          "route"
+        ]
+      },
+      "required_observations": [
+        "catch_all_baseline",
+        "directory_response"
+      ],
+      "preconditions": [
+        "scope_epoch",
+        "current_http_observation"
+      ],
+      "missing_context": [
+        "scope_epoch",
+        "current_http_observation"
+      ],
+      "provider_profiles": [
+        "recon.directory_observation"
+      ],
+      "controls": [
+        "sensitivity"
+      ],
+      "oracle": {
+        "type": "observation",
+        "version": "1",
+        "expected_observation": "A source-bound observation updates Source/Universe/KnownCase candidates only; it never confirms a Finding."
+      },
+      "proof_scope": "source_candidate",
+      "not_proof": [
+        "finding",
+        "vulnerability_confirmation",
+        "coverage_closure"
+      ],
+      "severity_cap": null,
+      "stop_scope": "operation",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "attack-surface-recon",
+          "locator": "skill://attack-surface-recon#directory-observation",
+          "digest": "b2bd4bfa70e8aaef030568a571ec0d920a5be2dfe6702fcc9f328f62321f01b8",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: directory_candidate",
+        "Protocols: http, page"
+      ],
+      "success_observation": "A source-bound observation updates Source/Universe/KnownCase candidates only; it never confirms a Finding.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at operation scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "recon.javascript",
+      "family": null,
+      "security_property": "javascript_observation",
+      "protocols": [
+        "http",
+        "page"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "javascript_source",
+          "api_endpoint"
+        ],
+        "keywords": [
+          "javascript",
+          "sourcemap",
+          "endpoint"
+        ]
+      },
+      "required_observations": [
+        "source_digest",
+        "extracted_endpoint"
+      ],
+      "preconditions": [
+        "scope_epoch",
+        "current_http_observation"
+      ],
+      "missing_context": [
+        "scope_epoch",
+        "current_http_observation"
+      ],
+      "provider_profiles": [
+        "recon.javascript_observation"
+      ],
+      "controls": [
+        "sensitivity"
+      ],
+      "oracle": {
+        "type": "observation",
+        "version": "1",
+        "expected_observation": "A source-bound observation updates Source/Universe/KnownCase candidates only; it never confirms a Finding."
+      },
+      "proof_scope": "source_candidate",
+      "not_proof": [
+        "finding",
+        "vulnerability_confirmation",
+        "coverage_closure"
+      ],
+      "severity_cap": null,
+      "stop_scope": "operation",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "attack-surface-recon",
+          "locator": "skill://attack-surface-recon#javascript-observation",
+          "digest": "b2bd4bfa70e8aaef030568a571ec0d920a5be2dfe6702fcc9f328f62321f01b8",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: javascript_source, api_endpoint",
+        "Protocols: http, page"
+      ],
+      "success_observation": "A source-bound observation updates Source/Universe/KnownCase candidates only; it never confirms a Finding.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at operation scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    }
+  ],
+  "digest": "4ca630ffbb6c2f65388215828513835ec56f345ae7de31cad98455e96f200796"
+}

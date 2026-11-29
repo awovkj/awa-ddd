@@ -1,0 +1,486 @@
+{
+  "schema": "awa-technique-pack/v1",
+  "pack_id": "client-core",
+  "version": "1.0.0",
+  "source_skill": "web-client-side",
+  "source_digest": "17429112f45dfed95dbfd7cfffc351f62bb2323102450a3fbd9639dbe6f79b42",
+  "reviewer": "awa-security-domain-review",
+  "lifecycle": "reviewed",
+  "reviewed_at": "2026-11-29T10:00:00+00:00",
+  "description": "Client-side runtime and origin techniques with browser-gate inheritance.",
+  "source_refs": [
+    "skill://web-client-side"
+  ],
+  "techniques": [
+    {
+      "technique_id": "client.xss.runtime",
+      "family": "xss",
+      "security_property": "browser_runtime_xss",
+      "protocols": [
+        "page",
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "reflected_xss",
+          "stored_xss",
+          "dom_xss"
+        ],
+        "keywords": [
+          "html",
+          "innerhtml",
+          "sink",
+          "message",
+          "render"
+        ]
+      },
+      "required_observations": [
+        "application_trigger_observation",
+        "normal_viewer_control",
+        "attack_viewer_observation"
+      ],
+      "preconditions": [
+        "browser_consumer_context",
+        "actual_input_consumer",
+        "normal_business_assertion"
+      ],
+      "missing_context": [
+        "browser_consumer_context",
+        "actual_input_consumer",
+        "normal_business_assertion"
+      ],
+      "provider_profiles": [
+        "browser.runtime_observation"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative",
+        "sensitivity"
+      ],
+      "oracle": {
+        "type": "browser_runtime",
+        "version": "1",
+        "expected_observation": "The real application source reaches the real consumer and the runtime observer records the expected marker under normal/attack controls; static or manual evaluation is excluded."
+      },
+      "proof_scope": "browser_runtime_xss",
+      "not_proof": [
+        "manual_evaluate_alert",
+        "static_html_sink",
+        "unbound_mcp_output",
+        "reflection_only"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-client-side",
+          "locator": "skill://web-client-side#xss-runtime",
+          "digest": "17429112f45dfed95dbfd7cfffc351f62bb2323102450a3fbd9639dbe6f79b42",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: reflected_xss, stored_xss, dom_xss",
+        "Protocols: page, http"
+      ],
+      "success_observation": "The real application source reaches the real consumer and the runtime observer records the expected marker under normal/attack controls; static or manual evaluation is excluded.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "client.origin.read",
+      "family": "access_control",
+      "security_property": "cross_origin_read_authorization",
+      "protocols": [
+        "http",
+        "page"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "cors_policy",
+          "cross_origin_read"
+        ],
+        "keywords": [
+          "access-control-allow-origin",
+          "cors",
+          "origin"
+        ]
+      },
+      "required_observations": [
+        "actual_origin_request",
+        "allowed_origin_response",
+        "forbidden_origin_response"
+      ],
+      "preconditions": [
+        "browser_consumer_context",
+        "verified_principal_and_roles",
+        "normal_business_assertion"
+      ],
+      "missing_context": [
+        "browser_consumer_context",
+        "verified_principal_and_roles",
+        "normal_business_assertion"
+      ],
+      "provider_profiles": [
+        "browser.cross_origin_observation"
+      ],
+      "controls": [
+        "allowed",
+        "forbidden",
+        "negative"
+      ],
+      "oracle": {
+        "type": "authorization",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "authorization_boundary",
+      "not_proof": [
+        "acao_star_header",
+        "preflight_200",
+        "credentialless_read"
+      ],
+      "severity_cap": "medium",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-client-side",
+          "locator": "skill://web-client-side#cors-read",
+          "digest": "17429112f45dfed95dbfd7cfffc351f62bb2323102450a3fbd9639dbe6f79b42",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: cors_policy, cross_origin_read",
+        "Protocols: http, page"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "client.request.origin",
+      "family": "access_control",
+      "security_property": "cross_origin_request_authorization",
+      "protocols": [
+        "http",
+        "page"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "csrf_state_change",
+          "cross_origin_write"
+        ],
+        "keywords": [
+          "csrf",
+          "origin",
+          "referer",
+          "samesite"
+        ]
+      },
+      "required_observations": [
+        "real_browser_cross_origin_request",
+        "allowed_actor_state_readback",
+        "same_site_normal_control"
+      ],
+      "preconditions": [
+        "browser_consumer_context",
+        "verified_principal_and_roles",
+        "owned_test_fixture"
+      ],
+      "missing_context": [
+        "browser_consumer_context",
+        "verified_principal_and_roles",
+        "owned_test_fixture"
+      ],
+      "provider_profiles": [
+        "browser.cross_origin_observation"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative",
+        "readback",
+        "cleanup"
+      ],
+      "oracle": {
+        "type": "authorization",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "authorization_boundary",
+      "not_proof": [
+        "missing_token_alone",
+        "form_html_presence",
+        "cross_site_get"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-client-side",
+          "locator": "skill://web-client-side#csrf-request-origin",
+          "digest": "17429112f45dfed95dbfd7cfffc351f62bb2323102450a3fbd9639dbe6f79b42",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: csrf_state_change, cross_origin_write",
+        "Protocols: http, page"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "client.navigation",
+      "family": "generic",
+      "security_property": "navigation_destination_policy",
+      "protocols": [
+        "http",
+        "page"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "open_redirect",
+          "navigation_url"
+        ],
+        "keywords": [
+          "redirect",
+          "return_url",
+          "next",
+          "navigation"
+        ]
+      },
+      "required_observations": [
+        "actual_navigation_destination",
+        "allowed_navigation_policy",
+        "negative_destination"
+      ],
+      "preconditions": [
+        "browser_consumer_context",
+        "allowed_navigation_policy"
+      ],
+      "missing_context": [
+        "browser_consumer_context",
+        "allowed_navigation_policy"
+      ],
+      "provider_profiles": [
+        "browser.runtime_observation"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "semantic_negative",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "semantic_refutation",
+      "not_proof": [
+        "location_string_reflection",
+        "external_domain_in_source"
+      ],
+      "severity_cap": "low",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-client-side",
+          "locator": "skill://web-client-side#open-navigation",
+          "digest": "17429112f45dfed95dbfd7cfffc351f62bb2323102450a3fbd9639dbe6f79b42",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: open_redirect, navigation_url",
+        "Protocols: http, page"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "client.csp.enforcement",
+      "family": "generic",
+      "security_property": "content_security_policy_enforcement",
+      "protocols": [
+        "http",
+        "page"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "csp_policy",
+          "content_security_policy"
+        ],
+        "keywords": [
+          "content-security-policy",
+          "csp"
+        ]
+      },
+      "required_observations": [
+        "served_policy",
+        "runtime_violation_observation",
+        "independent_negative_control"
+      ],
+      "preconditions": [
+        "browser_consumer_context",
+        "allowed_navigation_policy"
+      ],
+      "missing_context": [
+        "browser_consumer_context",
+        "allowed_navigation_policy"
+      ],
+      "provider_profiles": [
+        "browser.runtime_observation"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "baseline",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "baseline_observation",
+      "not_proof": [
+        "missing_header_is_xss",
+        "policy_text_only",
+        "report_uri_reachable"
+      ],
+      "severity_cap": "info",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-client-side",
+          "locator": "skill://web-client-side#csp",
+          "digest": "17429112f45dfed95dbfd7cfffc351f62bb2323102450a3fbd9639dbe6f79b42",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: csp_policy, content_security_policy",
+        "Protocols: http, page"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "client.clickjacking.frame",
+      "family": "generic",
+      "security_property": "frame_ancestor_policy",
+      "protocols": [
+        "http",
+        "page"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "clickjacking",
+          "frame_ancestors"
+        ],
+        "keywords": [
+          "x-frame-options",
+          "frame-ancestors",
+          "iframe"
+        ]
+      },
+      "required_observations": [
+        "served_frame_policy",
+        "real_frame_render_observation",
+        "negative_control"
+      ],
+      "preconditions": [
+        "browser_consumer_context",
+        "allowed_navigation_policy"
+      ],
+      "missing_context": [
+        "browser_consumer_context",
+        "allowed_navigation_policy"
+      ],
+      "provider_profiles": [
+        "browser.runtime_observation"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "semantic_negative",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "semantic_refutation",
+      "not_proof": [
+        "missing_header_is_exploit",
+        "screenshot_alone",
+        "frame_refused_by_browser_noise"
+      ],
+      "severity_cap": "low",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-client-side",
+          "locator": "skill://web-client-side#clickjacking",
+          "digest": "17429112f45dfed95dbfd7cfffc351f62bb2323102450a3fbd9639dbe6f79b42",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: clickjacking, frame_ancestors",
+        "Protocols: http, page"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    }
+  ],
+  "digest": "9307eb3d3987c9d662ed19f203a4470660ed448a94d5bc02d259a79c5b65378b"
+}

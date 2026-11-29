@@ -1,0 +1,385 @@
+{
+  "schema": "awa-technique-pack/v1",
+  "pack_id": "protocol-gaps",
+  "version": "1.0.0",
+  "source_skill": "web-api-attack,web-authn-session,web-attack-methods",
+  "source_digest": "7b009c76f67bcb5f756d3415ad9be5bbfd37dad5ccad694c6c6f111bae55d28d",
+  "reviewer": "awa-security-domain-review",
+  "lifecycle": "reviewed",
+  "reviewed_at": "2026-11-29T10:00:00+00:00",
+  "description": "Known protocol mechanisms preserved as structured capability gaps until providers exist.",
+  "source_refs": [
+    "skill://web-api-attack",
+    "skill://web-authn-session",
+    "skill://web-injection"
+  ],
+  "techniques": [
+    {
+      "technique_id": "websocket.message.authorization",
+      "family": "access_control",
+      "security_property": "websocket_message_authorization",
+      "protocols": [
+        "websocket"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "websocket_message",
+          "websocket_channel"
+        ],
+        "keywords": [
+          "websocket",
+          "ws://",
+          "wss://",
+          "message"
+        ]
+      },
+      "required_observations": [
+        "handshake_identity",
+        "same_channel_message_readback",
+        "forbidden_principal_result"
+      ],
+      "preconditions": [
+        "verified_principal_and_roles",
+        "owned_test_fixture"
+      ],
+      "missing_context": [
+        "verified_principal_and_roles",
+        "owned_test_fixture"
+      ],
+      "provider_profiles": [],
+      "controls": [
+        "allowed",
+        "forbidden",
+        "negative"
+      ],
+      "oracle": {
+        "type": "authorization",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "authorization_boundary",
+      "not_proof": [
+        "socket_open",
+        "message_frame_capture_alone"
+      ],
+      "severity_cap": "medium",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-api-attack",
+          "locator": "skill://web-api-attack#websocket-authorization",
+          "digest": "7b009c76f67bcb5f756d3415ad9be5bbfd37dad5ccad694c6c6f111bae55d28d",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: websocket_message, websocket_channel",
+        "Protocols: websocket"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "http.parameter.pollution",
+      "family": "generic",
+      "security_property": "parameter_precedence_integrity",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "duplicate_parameter",
+          "parameter_precedence"
+        ],
+        "keywords": [
+          "duplicate",
+          "parameter",
+          "query"
+        ]
+      },
+      "required_observations": [
+        "parser_precedence_contract",
+        "same_identity_differential",
+        "negative_control"
+      ],
+      "preconditions": [
+        "actual_input_consumer",
+        "normal_business_assertion"
+      ],
+      "missing_context": [
+        "actual_input_consumer",
+        "normal_business_assertion"
+      ],
+      "provider_profiles": [],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "semantic_negative",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "semantic_refutation",
+      "not_proof": [
+        "parameter_echo",
+        "parser_error"
+      ],
+      "severity_cap": "low",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-api-attack",
+          "locator": "skill://web-api-attack#hpp",
+          "digest": "7b009c76f67bcb5f756d3415ad9be5bbfd37dad5ccad694c6c6f111bae55d28d",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: duplicate_parameter, parameter_precedence",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "http2.request.framing",
+      "family": "generic",
+      "security_property": "http2_request_boundary",
+      "protocols": [
+        "http2",
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "http2_framing",
+          "request_boundary"
+        ],
+        "keywords": [
+          "http2",
+          "h2",
+          "content-length",
+          "transfer-encoding"
+        ]
+      },
+      "required_observations": [
+        "edge_normalization_contract",
+        "framing_readback",
+        "independent_negative_control"
+      ],
+      "preconditions": [
+        "current_http_observation",
+        "normal_business_assertion"
+      ],
+      "missing_context": [
+        "current_http_observation",
+        "normal_business_assertion"
+      ],
+      "provider_profiles": [],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "semantic_negative",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "semantic_refutation",
+      "not_proof": [
+        "protocol_error",
+        "single_edge_behavior"
+      ],
+      "severity_cap": "medium",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-api-attack",
+          "locator": "skill://web-api-attack#http2-framing",
+          "digest": "7b009c76f67bcb5f756d3415ad9be5bbfd37dad5ccad694c6c6f111bae55d28d",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: http2_framing, request_boundary",
+        "Protocols: http2, http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "parser.xslt.execution",
+      "family": "template_injection",
+      "security_property": "xslt_expression_execution",
+      "protocols": [
+        "xml",
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "xslt_transform",
+          "xslt_input"
+        ],
+        "keywords": [
+          "xslt",
+          "xsl",
+          "transform"
+        ]
+      },
+      "required_observations": [
+        "transform_contract",
+        "expected_expression_value",
+        "negative_control"
+      ],
+      "preconditions": [
+        "declared_parser_contract",
+        "non_executing_canary_fixture"
+      ],
+      "missing_context": [
+        "declared_parser_contract",
+        "non_executing_canary_fixture"
+      ],
+      "provider_profiles": [],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "unexpected_expression_evaluation",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "unexpected_expression_evaluation",
+      "not_proof": [
+        "xml_error",
+        "stylesheet_reflection"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-injection",
+          "locator": "skill://web-injection#xslt",
+          "digest": "7b009c76f67bcb5f756d3415ad9be5bbfd37dad5ccad694c6c6f111bae55d28d",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: xslt_transform, xslt_input",
+        "Protocols: xml, http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "api.graphql.authorization",
+      "family": "access_control",
+      "security_property": "graphql_field_authorization",
+      "protocols": [
+        "graphql",
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "graphql_field",
+          "graphql_mutation"
+        ],
+        "keywords": [
+          "graphql",
+          "query",
+          "mutation",
+          "field"
+        ]
+      },
+      "required_observations": [
+        "schema_field_binding",
+        "allowed_actor_selection",
+        "forbidden_actor_selection"
+      ],
+      "preconditions": [
+        "verified_principal_and_roles",
+        "owned_test_fixture"
+      ],
+      "missing_context": [
+        "verified_principal_and_roles",
+        "owned_test_fixture"
+      ],
+      "provider_profiles": [],
+      "controls": [
+        "allowed",
+        "forbidden",
+        "negative"
+      ],
+      "oracle": {
+        "type": "authorization",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "authorization_boundary",
+      "not_proof": [
+        "introspection_only",
+        "graphql_error_text"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-api-attack",
+          "locator": "skill://web-api-attack#graphql-authorization",
+          "digest": "7b009c76f67bcb5f756d3415ad9be5bbfd37dad5ccad694c6c6f111bae55d28d",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: graphql_field, graphql_mutation",
+        "Protocols: graphql, http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    }
+  ],
+  "digest": "a7a78e80873d307ae32aa5e77cad890ae7bd33f476334e09c5e2dad066b99ab6"
+}

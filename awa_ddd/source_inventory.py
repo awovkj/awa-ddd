@@ -393,6 +393,27 @@ def import_source(project, args, *, _parsed=None):
     with project.transaction():
         source, snapshot, items, reused = (_saved_snapshot(project, snapshot_id) if snapshot_id is not None
                                          else _save_snapshot(project, parsed, args["format"], base_url))
+        discovery_epoch = None
+        if not reused:
+            # A newly saved source is never silently appended to a closing
+            # assessment. Advance the manifest epoch and retain only its delta.
+            from .upgrade_api import _latest_manifest, _save_manifest
+            from .discovery_manifest import supersede_with_sources
+            manifest = _latest_manifest(project)
+            if manifest is not None:
+                descriptor = {"source_id": source["id"], "snapshot_id": snapshot["id"],
+                              "sha256": snapshot.get("sha256"),
+                              "item_ids": [item["id"] for item in items]}
+                transition = supersede_with_sources(manifest, [descriptor])
+                if transition["changed"]:
+                    _save_manifest(project, transition["previous_manifest"], prior=manifest)
+                    _save_manifest(project, transition["manifest"], prior=transition["previous_manifest"])
+                    project.event("discovery.epoch_advanced", {
+                        "manifest_id": manifest["id"],
+                        "previous_epoch": manifest["discovery_epoch"],
+                        "discovery_epoch": transition["manifest"]["discovery_epoch"],
+                        "source_snapshot_id": snapshot["id"]})
+                discovery_epoch = transition["manifest"]["discovery_epoch"]
         operations = {row["id"]: row for row in project.list("operation")}
         changed = False
         window_items = items[offset:offset + limit]
@@ -455,7 +476,8 @@ def import_source(project, args, *, _parsed=None):
             "operation_ids": list(dict.fromkeys(registered)), "candidate_ids": list(dict.fromkeys(candidate_ids)),
             "candidates": counts["candidate_created"], "candidate_total": len(project.list("candidate")),
             "limitations": snapshot["limitations"], "requests_sent": 0, "automatic_execution_allowed": False,
-            "usable_for_confirmation": False, "next_action": next_action}
+            "usable_for_confirmation": False, "next_action": next_action,
+            **({"discovery_epoch": discovery_epoch} if discovery_epoch is not None else {})}
 
 
 def import_parsed(project, parsed, args):

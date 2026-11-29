@@ -427,6 +427,8 @@ def _inventory(project, evaluated, *, operations=None, all_obligations=None):
             "browser_scope_config": {"scope": config.get("scope", []), "exclude": config.get("exclude", [])}}
     from .continuation import apply_reviews
     from .workflow import queue_inventory
+    from .browser_policy import failure_history
+    inventory["browser_failure_history"] = failure_history(project)
     inventory = apply_reviews(project, inventory)
     inventory["parameter_coverage_snapshot"] = parameter_snapshot(project, evaluated, inventory=inventory)
     inventory["queue"] = queue_inventory(project, evaluated, inventory)
@@ -579,8 +581,9 @@ def _review_id(kind, identity):
 
 
 def _checklist(inventory):
-    from .browser_policy import for_page
+    from .browser_policy import for_page, failure_state as stored_failure
     from .source_inventory import _unresolved_snapshot
+    failures = inventory.get("browser_failure_history") or {}
     rows = []
     sources = inventory.get("source_inventory", {})
     by_snapshot = {}
@@ -787,11 +790,24 @@ def _checklist(inventory):
             existing = next((visit["id"] for visit in reversed(inventory["orphan_visits"]) if visit.get("adopt_ready")
                              and any(entry.get("url") == item["url"] for entry in visit.get("navigation_trail", []))), None)
             blocked = row["status"] == "blocked" or item.get("reason") == "out_of_scope"
-            policy = row["browser_testing"] = for_page(item["url"], function=kind == "untriggered_function",
-                                                       blocked=blocked, existing_visit_id=existing,
-                                                       config=inventory["browser_scope_config"])
+            failure = stored_failure(failures, item["url"])
+            policy = row["browser_testing"] = for_page(
+                item["url"], function=kind == "untriggered_function",
+                blocked=blocked, existing_visit_id=existing,
+                config=inventory["browser_scope_config"], failure=failure)
             if policy["stage"] == "review_existing":
                 row.update(action="page.adopt", suggested_action="page.adopt", input_template={"page_visit_id": existing})
+            elif policy["stage"] == "repeat_failure_suppressed":
+                # Same page/identity already failed with this exact signature. Keep the
+                # page unvisited and open, but stop recommending an identical retry.
+                row.update(status="blocked", action="plan.review", suggested_action="plan.review",
+                           input_template={"checklist_id": row["id"], "status": "reviewed"},
+                           help_input={"name": "plan.review"},
+                           reason_code="repeat_navigation_failure_unchanged_prerequisite",
+                           repeat_failure=policy["repeat_failure"],
+                           required_experiment_fields=[
+                               "Change the route, identity or diagnosed prerequisite before visiting this page again.",
+                               "A repeated identical navigation failure is not a new observation and does not close page coverage."])
             elif not policy["execution_blocked"]:
                 row.update(action="browser.visit", suggested_action="browser.visit", input_template=dict(policy["native_visit_input"]))
                 row["required_experiment_fields"] = policy["required_input_fields"]

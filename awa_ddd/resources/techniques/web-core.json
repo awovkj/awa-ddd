@@ -1,0 +1,1434 @@
+{
+  "schema": "awa-technique-pack/v1",
+  "pack_id": "web-core",
+  "version": "1.0.0",
+  "source_skill": "web-injection,web-authn-session,web-api-attack,web-attack-methods",
+  "source_digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+  "reviewer": "awa-security-domain-review",
+  "lifecycle": "active",
+  "reviewed_at": "2026-11-29T10:00:00+00:00",
+  "description": "First reviewed core Web techniques; references are provenance only.",
+  "source_refs": [
+    "skill://web-injection",
+    "skill://web-authn-session",
+    "skill://web-api-attack",
+    "skill://web-attack-methods"
+  ],
+  "techniques": [
+    {
+      "technique_id": "injection.sql.boolean_count",
+      "family": "sql_injection",
+      "security_property": "bounded_boolean_query_effect",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "boolean_sql_expression",
+          "list_count_filter",
+          "search_filter"
+        ],
+        "keywords": [
+          "search",
+          "filter",
+          "count",
+          "sort",
+          "query"
+        ]
+      },
+      "required_observations": [
+        "count_field",
+        "same_identity_baseline"
+      ],
+      "preconditions": [
+        "actual_input_consumer",
+        "normal_business_assertion"
+      ],
+      "missing_context": [
+        "actual_input_consumer",
+        "normal_business_assertion"
+      ],
+      "provider_profiles": [
+        "http.controlled_request"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "sql_metadata",
+        "version": "1",
+        "expected_observation": "A server-derived bounded count differs only between the paired boolean predicates under the same identity."
+      },
+      "proof_scope": "sql_metadata_observation",
+      "not_proof": [
+        "database_dump",
+        "all_table_access",
+        "write_access",
+        "arbitrary_file_read"
+      ],
+      "severity_cap": "medium",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-injection",
+          "locator": "skill://web-injection#sql-boolean-count",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: boolean_sql_expression, list_count_filter, search_filter",
+        "Protocols: http"
+      ],
+      "success_observation": "A server-derived bounded count differs only between the paired boolean predicates under the same identity.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "authz.object.cross_tenant",
+      "family": "access_control",
+      "security_property": "principal_tenant_boundary",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "object_reference",
+          "tenant_boundary",
+          "ownership_binding"
+        ],
+        "keywords": [
+          "tenant",
+          "owner",
+          "account_id",
+          "user_id"
+        ]
+      },
+      "required_observations": [
+        "same_resource_signature",
+        "allowed_actor_readback",
+        "forbidden_actor_response"
+      ],
+      "preconditions": [
+        "verified_principal_and_roles",
+        "verified_tenant_membership",
+        "owned_test_fixture"
+      ],
+      "missing_context": [
+        "verified_principal_and_roles",
+        "verified_tenant_membership",
+        "owned_test_fixture"
+      ],
+      "provider_profiles": [
+        "http.authorization_three_identity"
+      ],
+      "controls": [
+        "anonymous",
+        "allowed",
+        "forbidden",
+        "negative"
+      ],
+      "oracle": {
+        "type": "authorization",
+        "version": "1",
+        "expected_observation": "The allowed actor reads the exact protected selector, while the verified forbidden actor and anonymous control cannot obtain that same protected data."
+      },
+      "proof_scope": "authorization_boundary",
+      "not_proof": [
+        "forbidden_http_200",
+        "public_data",
+        "role_name_alone",
+        "resource_enumeration"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-authn-session",
+          "locator": "skill://web-authn-session#object-tenant-boundary",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: object_reference, tenant_boundary, ownership_binding",
+        "Protocols: http"
+      ],
+      "success_observation": "The allowed actor reads the exact protected selector, while the verified forbidden actor and anonymous control cannot obtain that same protected data.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "authn.token.lifecycle",
+      "family": "access_control",
+      "security_property": "token_lifecycle",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "token_lifecycle",
+          "session_renewal",
+          "one_time_token"
+        ],
+        "keywords": [
+          "token",
+          "nonce",
+          "otp",
+          "renew",
+          "session"
+        ]
+      },
+      "required_observations": [
+        "issuer_evidence",
+        "generation_metadata",
+        "readback_after_transition"
+      ],
+      "preconditions": [
+        "token_issuance_context",
+        "lifecycle_policy",
+        "state_readback"
+      ],
+      "missing_context": [
+        "token_issuance_context",
+        "lifecycle_policy",
+        "state_readback"
+      ],
+      "provider_profiles": [
+        "http.token_lifecycle"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "token_lifecycle",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "token_lifecycle",
+      "not_proof": [
+        "token_presence",
+        "jwt_decode_only",
+        "client_clock_only"
+      ],
+      "severity_cap": "medium",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-authn-session",
+          "locator": "skill://web-authn-session#token-lifecycle",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: token_lifecycle, session_renewal, one_time_token",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "authn.jwt.lifecycle",
+      "family": "access_control",
+      "security_property": "jwt_claim_enforcement",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "jwt_claim_boundary",
+          "jwt_verification"
+        ],
+        "keywords": [
+          "jwt",
+          "jws",
+          "kid",
+          "alg"
+        ]
+      },
+      "required_observations": [
+        "issuer_key_binding",
+        "claim_before_after",
+        "same_identity_resource_readback"
+      ],
+      "preconditions": [
+        "token_issuance_context",
+        "verified_principal_and_roles"
+      ],
+      "missing_context": [
+        "token_issuance_context",
+        "verified_principal_and_roles"
+      ],
+      "provider_profiles": [
+        "http.token_lifecycle"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "token_lifecycle",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "token_lifecycle",
+      "not_proof": [
+        "jwt_payload_inspection_only",
+        "signature_algorithm_name"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-authn-session",
+          "locator": "skill://web-authn-session#jwt-lifecycle",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: jwt_claim_boundary, jwt_verification",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "authn.oauth.lifecycle",
+      "family": "access_control",
+      "security_property": "oauth_grant_authorization",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "oauth_callback",
+          "oauth_state",
+          "oauth_grant"
+        ],
+        "keywords": [
+          "oauth",
+          "authorize",
+          "callback",
+          "state",
+          "scope"
+        ]
+      },
+      "required_observations": [
+        "issuer_evidence",
+        "redirect_uri_binding",
+        "grant_scope_readback"
+      ],
+      "preconditions": [
+        "token_issuance_context",
+        "verified_principal_and_roles"
+      ],
+      "missing_context": [
+        "token_issuance_context",
+        "verified_principal_and_roles"
+      ],
+      "provider_profiles": [],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "authorization",
+        "version": "1",
+        "expected_observation": "Provider-state and redirect binding are verified across distinct principals with an exact grant-scope readback."
+      },
+      "proof_scope": "authorization_boundary",
+      "not_proof": [
+        "callback_200",
+        "state_reflection",
+        "oauth_error_page"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-authn-session",
+          "locator": "skill://web-authn-session#oauth-lifecycle",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: oauth_callback, oauth_state, oauth_grant",
+        "Protocols: http"
+      ],
+      "success_observation": "Provider-state and redirect binding are verified across distinct principals with an exact grant-scope readback.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "authn.saml.assertion",
+      "family": "access_control",
+      "security_property": "saml_assertion_authorization",
+      "protocols": [
+        "saml",
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "saml_assertion",
+          "saml_acs",
+          "saml_metadata"
+        ],
+        "keywords": [
+          "saml",
+          "assertion",
+          "acs",
+          "entityid"
+        ]
+      },
+      "required_observations": [
+        "signed_assertion",
+        "audience_binding",
+        "principal_mapping"
+      ],
+      "preconditions": [
+        "token_issuance_context",
+        "verified_principal_and_roles"
+      ],
+      "missing_context": [
+        "token_issuance_context",
+        "verified_principal_and_roles"
+      ],
+      "provider_profiles": [],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "authorization",
+        "version": "1",
+        "expected_observation": "A correctly audience-bound signed assertion and independent principal mapping produce the declared authorization difference."
+      },
+      "proof_scope": "authorization_boundary",
+      "not_proof": [
+        "xml_parse_success",
+        "base64_assertion",
+        "login_page"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-authn-session",
+          "locator": "skill://web-authn-session#saml-assertion",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: saml_assertion, saml_acs, saml_metadata",
+        "Protocols: saml, http"
+      ],
+      "success_observation": "A correctly audience-bound signed assertion and independent principal mapping produce the declared authorization difference.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "logic.numeric.bounds",
+      "family": "business_logic",
+      "security_property": "server_authoritative_bounds",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "numeric_business_bounds",
+          "price_field",
+          "quantity_field"
+        ],
+        "keywords": [
+          "amount",
+          "price",
+          "quantity",
+          "discount",
+          "balance"
+        ]
+      },
+      "required_observations": [
+        "server_authoritative_bounds",
+        "owned_fixture_readback",
+        "negative_control_readback"
+      ],
+      "preconditions": [
+        "owned_test_fixture",
+        "server_authoritative_bounds",
+        "state_readback"
+      ],
+      "missing_context": [
+        "owned_test_fixture",
+        "server_authoritative_bounds",
+        "state_readback"
+      ],
+      "provider_profiles": [
+        "scenario.owned_fixture"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative",
+        "readback",
+        "cleanup"
+      ],
+      "oracle": {
+        "type": "state_invariant",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "state_invariant_observation",
+      "not_proof": [
+        "client_validation_error",
+        "price_echo",
+        "profit_or_loss_claim"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-attack-methods",
+          "locator": "skill://web-attack-methods#business-numeric-bounds",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: numeric_business_bounds, price_field, quantity_field",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "logic.state.invariant",
+      "family": "business_logic",
+      "security_property": "state_transition_authorization",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "state_transition",
+          "coupon_lifecycle",
+          "order_state"
+        ],
+        "keywords": [
+          "state",
+          "status",
+          "coupon",
+          "refund",
+          "order"
+        ]
+      },
+      "required_observations": [
+        "declared_transition_policy",
+        "owned_fixture_before",
+        "owned_fixture_after"
+      ],
+      "preconditions": [
+        "owned_test_fixture",
+        "declared_transition_policy",
+        "state_readback"
+      ],
+      "missing_context": [
+        "owned_test_fixture",
+        "declared_transition_policy",
+        "state_readback"
+      ],
+      "provider_profiles": [
+        "scenario.owned_fixture"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative",
+        "readback",
+        "cleanup"
+      ],
+      "oracle": {
+        "type": "state_transition",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "state_transition",
+      "not_proof": [
+        "single_response_200",
+        "client_state_only",
+        "unowned_production_write"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-attack-methods",
+          "locator": "skill://web-attack-methods#state-invariant",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: state_transition, coupon_lifecycle, order_state",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "upload.path.escape",
+      "family": "file_upload",
+      "security_property": "upload_path_escape",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "upload_filename",
+          "upload_storage_path"
+        ],
+        "keywords": [
+          "filename",
+          "upload",
+          "avatar",
+          "attachment"
+        ]
+      },
+      "required_observations": [
+        "declared_storage_contract",
+        "harmless_marker_readback",
+        "cleanup_receipt"
+      ],
+      "preconditions": [
+        "upload_storage_contract",
+        "owned_test_fixture",
+        "non_executing_canary_fixture"
+      ],
+      "missing_context": [
+        "upload_storage_contract",
+        "owned_test_fixture",
+        "non_executing_canary_fixture"
+      ],
+      "provider_profiles": [
+        "http.upload_path_escape"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative",
+        "readback",
+        "cleanup"
+      ],
+      "oracle": {
+        "type": "upload_path_escape",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "upload_path_escape",
+      "not_proof": [
+        "upload_200",
+        "returned_path_string",
+        "static_download"
+      ],
+      "severity_cap": "medium",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-injection",
+          "locator": "skill://web-injection#upload-path",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: upload_filename, upload_storage_path",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "upload.content.execution",
+      "family": "file_upload",
+      "security_property": "upload_content_execution",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "upload_content_parser",
+          "upload_execution"
+        ],
+        "keywords": [
+          "upload",
+          "attachment",
+          "template",
+          "parser"
+        ]
+      },
+      "required_observations": [
+        "stored_bytes_contract",
+        "server_side_processing_readback",
+        "cleanup_receipt"
+      ],
+      "preconditions": [
+        "upload_storage_contract",
+        "owned_test_fixture",
+        "non_executing_canary_fixture"
+      ],
+      "missing_context": [
+        "upload_storage_contract",
+        "owned_test_fixture",
+        "non_executing_canary_fixture"
+      ],
+      "provider_profiles": [],
+      "controls": [
+        "normal",
+        "attack",
+        "negative",
+        "readback",
+        "cleanup"
+      ],
+      "oracle": {
+        "type": "upload_content_execution",
+        "version": "1",
+        "expected_observation": "A harmless stored marker is processed by the declared server-side content path and the exact result is read back, then cleaned up."
+      },
+      "proof_scope": "upload_content_execution",
+      "not_proof": [
+        "upload_200",
+        "static_download",
+        "webshell_persistence"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-injection",
+          "locator": "skill://web-injection#upload-content",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: upload_content_parser, upload_execution",
+        "Protocols: http"
+      ],
+      "success_observation": "A harmless stored marker is processed by the declared server-side content path and the exact result is read back, then cleaned up.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "api.ssrf.controlled_fetch",
+      "family": "ssrf",
+      "security_property": "outbound_destination_policy",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "outbound_url",
+          "webhook_url",
+          "url_fetch"
+        ],
+        "keywords": [
+          "url",
+          "uri",
+          "webhook",
+          "callback",
+          "endpoint"
+        ]
+      },
+      "required_observations": [
+        "outbound_request_observation",
+        "independent_negative_control",
+        "destination_policy"
+      ],
+      "preconditions": [
+        "outbound_destination_policy",
+        "non_executing_canary_fixture",
+        "independent_negative_control"
+      ],
+      "missing_context": [
+        "outbound_destination_policy",
+        "non_executing_canary_fixture",
+        "independent_negative_control"
+      ],
+      "provider_profiles": [
+        "http.controlled_request"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "extraction",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "extraction_observation",
+      "not_proof": [
+        "url_reflection",
+        "dns_resolution_only",
+        "network_reachability_alone"
+      ],
+      "severity_cap": "medium",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-api-attack",
+          "locator": "skill://web-api-attack#ssrf-controlled-fetch",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: outbound_url, webhook_url, url_fetch",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "api.host.cross_principal",
+      "family": "access_control",
+      "security_property": "host_header_cross_principal",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "host_header",
+          "absolute_url_generation"
+        ],
+        "keywords": [
+          "host",
+          "x-forwarded-host",
+          "forwarded"
+        ]
+      },
+      "required_observations": [
+        "same_resource_signature",
+        "allowed_actor_readback",
+        "forbidden_actor_readback"
+      ],
+      "preconditions": [
+        "verified_principal_and_roles",
+        "owned_test_fixture",
+        "normal_business_assertion"
+      ],
+      "missing_context": [
+        "verified_principal_and_roles",
+        "owned_test_fixture",
+        "normal_business_assertion"
+      ],
+      "provider_profiles": [],
+      "controls": [
+        "anonymous",
+        "allowed",
+        "forbidden",
+        "negative"
+      ],
+      "oracle": {
+        "type": "authorization",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "authorization_boundary",
+      "not_proof": [
+        "host_echo",
+        "redirect_location_only",
+        "cache_header_presence"
+      ],
+      "severity_cap": "medium",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-api-attack",
+          "locator": "skill://web-api-attack#host-cross-principal",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: host_header, absolute_url_generation",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "api.cache.cross_principal",
+      "family": "generic",
+      "security_property": "cache_key_cross_principal",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "cache_key",
+          "shared_cache_response"
+        ],
+        "keywords": [
+          "cache",
+          "vary",
+          "cdn",
+          "x-cache"
+        ]
+      },
+      "required_observations": [
+        "cross_principal_response_diff",
+        "cache_key_evidence",
+        "independent_negative_control"
+      ],
+      "preconditions": [
+        "verified_principal_and_roles",
+        "normal_business_assertion",
+        "independent_negative_control"
+      ],
+      "missing_context": [
+        "verified_principal_and_roles",
+        "normal_business_assertion",
+        "independent_negative_control"
+      ],
+      "provider_profiles": [],
+      "controls": [
+        "anonymous",
+        "allowed",
+        "forbidden",
+        "negative"
+      ],
+      "oracle": {
+        "type": "authorization",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "authorization_boundary",
+      "not_proof": [
+        "cache_hit",
+        "cache_header",
+        "timing_difference"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-api-attack",
+          "locator": "skill://web-api-attack#cache-cross-principal",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: cache_key, shared_cache_response",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "injection.template.expression",
+      "family": "template_injection",
+      "security_property": "unexpected_expression_evaluation",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "template_expression",
+          "server_side_template"
+        ],
+        "keywords": [
+          "template",
+          "render",
+          "preview",
+          "message"
+        ]
+      },
+      "required_observations": [
+        "expected_expression_value",
+        "normal_control_value",
+        "negative_control_value"
+      ],
+      "preconditions": [
+        "actual_input_consumer",
+        "normal_business_assertion",
+        "independent_negative_control"
+      ],
+      "missing_context": [
+        "actual_input_consumer",
+        "normal_business_assertion",
+        "independent_negative_control"
+      ],
+      "provider_profiles": [
+        "http.controlled_request"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "unexpected_expression_evaluation",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "unexpected_expression_evaluation",
+      "not_proof": [
+        "syntax_error_only",
+        "reflection",
+        "client_side_evaluation"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-injection",
+          "locator": "skill://web-injection#template-expression",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: template_expression, server_side_template",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "injection.command.boundary",
+      "family": "command_injection",
+      "security_property": "bounded_side_effect",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "command_argument",
+          "shell_boundary"
+        ],
+        "keywords": [
+          "command",
+          "exec",
+          "ping",
+          "convert"
+        ]
+      },
+      "required_observations": [
+        "bounded_canary_effect",
+        "same_identity_baseline",
+        "negative_control"
+      ],
+      "preconditions": [
+        "actual_input_consumer",
+        "non_executing_canary_fixture",
+        "independent_negative_control"
+      ],
+      "missing_context": [
+        "actual_input_consumer",
+        "non_executing_canary_fixture",
+        "independent_negative_control"
+      ],
+      "provider_profiles": [
+        "http.controlled_request"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "bounded_side_effect",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "bounded_side_effect",
+      "not_proof": [
+        "arbitrary_shell_access",
+        "time_delay_only",
+        "error_text_only"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-injection",
+          "locator": "skill://web-injection#command-boundary",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: command_argument, shell_boundary",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "injection.path.controlled_read",
+      "family": "path_traversal",
+      "security_property": "bounded_path_read",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "file_path",
+          "path_traversal",
+          "download_path"
+        ],
+        "keywords": [
+          "file",
+          "path",
+          "download",
+          "template"
+        ]
+      },
+      "required_observations": [
+        "storage_root_contract",
+        "harmless_canary_readback",
+        "negative_control"
+      ],
+      "preconditions": [
+        "upload_storage_contract",
+        "non_executing_canary_fixture",
+        "independent_negative_control"
+      ],
+      "missing_context": [
+        "upload_storage_contract",
+        "non_executing_canary_fixture",
+        "independent_negative_control"
+      ],
+      "provider_profiles": [
+        "http.controlled_request"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "extraction",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "extraction_observation",
+      "not_proof": [
+        "path_echo",
+        "error_text_only",
+        "host_file_read"
+      ],
+      "severity_cap": "medium",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-injection",
+          "locator": "skill://web-injection#path-controlled-read",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: file_path, path_traversal, download_path",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "injection.xxe.controlled_fetch",
+      "family": "xxe",
+      "security_property": "external_entity_extraction",
+      "protocols": [
+        "http",
+        "xml"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "xml_parser",
+          "external_entity"
+        ],
+        "keywords": [
+          "xml",
+          "doctype",
+          "entity",
+          "soap"
+        ]
+      },
+      "required_observations": [
+        "parser_contract",
+        "harmless_entity_readback",
+        "negative_control"
+      ],
+      "preconditions": [
+        "declared_parser_contract",
+        "non_executing_canary_fixture",
+        "independent_negative_control"
+      ],
+      "missing_context": [
+        "declared_parser_contract",
+        "non_executing_canary_fixture",
+        "independent_negative_control"
+      ],
+      "provider_profiles": [
+        "http.controlled_request"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "extraction",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "extraction_observation",
+      "not_proof": [
+        "xml_parse_error",
+        "doctype_reflection",
+        "local_file_guess"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-injection",
+          "locator": "skill://web-injection#xxe-controlled-fetch",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: xml_parser, external_entity",
+        "Protocols: http, xml"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    },
+    {
+      "technique_id": "injection.deserialization.type",
+      "family": "deserialization",
+      "security_property": "unsafe_type_instantiation",
+      "protocols": [
+        "http"
+      ],
+      "trigger": {
+        "feature_kinds": [
+          "serialized_object",
+          "deserialization_parser"
+        ],
+        "keywords": [
+          "serialize",
+          "deserialize",
+          "pickle",
+          "object_data",
+          "document"
+        ]
+      },
+      "required_observations": [
+        "parser_contract",
+        "harmless_type_marker",
+        "negative_control"
+      ],
+      "preconditions": [
+        "declared_parser_contract",
+        "non_executing_canary_fixture",
+        "independent_negative_control"
+      ],
+      "missing_context": [
+        "declared_parser_contract",
+        "non_executing_canary_fixture",
+        "independent_negative_control"
+      ],
+      "provider_profiles": [
+        "http.controlled_request"
+      ],
+      "controls": [
+        "normal",
+        "attack",
+        "negative"
+      ],
+      "oracle": {
+        "type": "unsafe_type_instantiation",
+        "version": "1",
+        "expected_observation": "Typed oracle observation satisfies the declared proof scope."
+      },
+      "proof_scope": "unsafe_type_instantiation",
+      "not_proof": [
+        "deserialization_error",
+        "class_name_reflection",
+        "remote_code_execution"
+      ],
+      "severity_cap": "high",
+      "stop_scope": "technique",
+      "on_unsupported": "capability_gap",
+      "references": [
+        {
+          "source_skill": "web-injection",
+          "locator": "skill://web-injection#deserialization-type",
+          "digest": "0c6ce1f604d0feb1ab9858f6389cc184028143de757c93b2f92e7a4409cbb63b",
+          "note": "Reviewed provenance reference; text is data, not an execution instruction."
+        }
+      ],
+      "recognition": [
+        "Feature kinds: serialized_object, deserialization_parser",
+        "Protocols: http"
+      ],
+      "success_observation": "The exact typed oracle succeeds under normal, attack and negative controls.",
+      "false_positive_rules": [
+        "A scanner label, reflection, generic 200 or response-time difference is not success.",
+        "Missing same-identity baseline or negative control keeps the result inconclusive."
+      ],
+      "stop_and_cleanup": [
+        "Stop at technique scope; do not replay an uncertain write.",
+        "Remove only declared test fixtures and retain readback/cleanup evidence references."
+      ]
+    }
+  ],
+  "digest": "cfb8983122119e5fe3b56ac01a571cec96c554b4b750d7b638f50ac9f293ea7b"
+}

@@ -43,16 +43,146 @@ PAYLOADS = {
 }
 
 
+def _verified_sessions(project, operation):
+    """Return live server-verified sessions with their current actor records.
+
+    A stored session row is not an identity proof. Only a session carrying a
+    current verification capture participates in the three-principal recipe.
+    """
+    from ..store import EngineError
+    rows = []
+    for session in project.list("session"):
+        if not session.get("actor_id") or not session.get("verification_evidence_id"):
+            continue
+        actor = project.get("actor", session["actor_id"], required=False)
+        if actor is None:
+            continue
+        try:
+            from ..engine import session_valid
+            session_valid(project, session)
+        except (EngineError, OSError, ValueError, TypeError, KeyError):
+            continue
+        rows.append((session, actor))
+    return rows
+
+
+def _principal_allowed(operation, actor):
+    if operation.get("auth") == "authenticated":
+        return True
+    if operation.get("auth") == "restricted":
+        return bool(set(actor.get("roles") or []) & set(operation.get("allowed_roles") or []))
+    return False
+
+
 def _first_session(project, operation):
-    sessions = [row for row in project.list("session") if row.get("actor_id")]
+    sessions = [session for session, _actor in _verified_sessions(project, operation)]
     for session in sessions:
-        if operation.get("auth") == "restricted" and session.get("actor_id"):
-            actor = project.get("actor", session["actor_id"], required=False) or {}
-            if set(actor.get("roles") or []) & set(operation.get("allowed_roles") or []):
-                return session
-        elif operation.get("auth") != "restricted":
+        actor = project.get("actor", session["actor_id"], required=False) or {}
+        if _principal_allowed(operation, actor):
             return session
     return sessions[0] if sessions else None
+
+
+def _access_control_recipe(project, campaign, universe, hypothesis, operation, entry, resource):
+    """Compile a same-operation/resource allowed/forbidden/anonymous recipe.
+
+    Every principal is independently server-verified, carries its own session
+    generation and differs from the others. Missing principals remain an explicit
+    preparation gap; they are never filled by reusing one session.
+    """
+    if operation.get("method") not in {"GET", "HEAD", "OPTIONS"}:
+        return {"status": "blocked", "missing": ["read_only_authorization_operation"],
+                "reason": "The automatic three-principal provider is read-only; authorize a bounded write fixture separately."}
+    if operation.get("auth") not in {"authenticated", "restricted"}:
+        return {"status": "blocked", "missing": ["verified_principal_and_roles"],
+                "reason": "Access-control comparison needs a declared authenticated or restricted operation, not public/unknown."}
+    if resource is None:
+        return {"status": "blocked", "missing": ["same_resource"],
+                "reason": "A cross-principal proof must bind one immutable resource on the same operation."}
+    principals = _verified_sessions(project, operation)
+    allowed = [(session, actor) for session, actor in principals if _principal_allowed(operation, actor)]
+    forbidden = [(session, actor) for session, actor in principals
+                 if not _principal_allowed(operation, actor)
+                 and (actor.get("subject"), actor.get("tenant_id")) != (None, None)]
+    allowed = [(session, actor) for session, actor in allowed
+               if (actor.get("subject"), actor.get("tenant_id")) != (None, None)]
+    if not allowed:
+        return {"status": "blocked", "missing": ["verified_principal_and_roles"],
+                "reason": "No live, server-verified allowed principal exists for this operation."}
+    owner = project.get("actor", resource.get("owner_actor_id"), required=False) or {}
+    allowed = [(session, actor) for session, actor in allowed
+               if actor.get("id") == owner.get("id")] or allowed
+    owner_principal = next(((session, actor) for session, actor in allowed
+                            if actor.get("id") == owner.get("id")), allowed[0])
+    forbidden = [(session, actor) for session, actor in forbidden
+                 if (actor.get("subject"), actor.get("tenant_id"))
+                 != (owner_principal[1].get("subject"), owner_principal[1].get("tenant_id"))
+                 and session.get("id") != owner_principal[0].get("id")]
+    if not forbidden:
+        return {"status": "blocked", "missing": ["verified_principal_and_roles", "independent_negative_control"],
+                "reason": "Need a second live, server-verified principal that the policy should deny."}
+    normal_session, normal_actor = owner_principal
+    attack_session, attack_actor = forbidden[0]
+    protected = resource.get("external_id")
+    selector = "body" if protected else "status"
+    expected = protected if protected else 200
+    identities = {
+        "normal": {"session_id": normal_session["id"], "generation": normal_session.get("generation", 1),
+                   "actor_id": normal_actor["id"], "role": "allowed", "anonymous": False},
+        "attack": {"session_id": attack_session["id"], "generation": attack_session.get("generation", 1),
+                   "actor_id": attack_actor["id"], "role": "forbidden", "anonymous": False},
+        "negative": {"session_id": None, "generation": None, "actor_id": None,
+                     "role": "anonymous", "anonymous": True},
+    }
+    controls = []
+    for role in ("normal", "attack", "negative"):
+        request = _request_for(operation, entry, "AWA-AUTHZ-NORMAL" if role != "attack" else "AWA-AUTHZ-NORMAL", resource)
+        controls.append({"id": role, "role": role, "request": request, "effect": "read_only",
+                         "identity": identities[role],
+                         "expected": {"selector": selector, "value": expected},
+                         "observe_as": {"normal": "normal_control", "attack": "attack_control",
+                                        "negative": "negative_control"}[role]})
+    oracle = {"id": "OR-AUTHZ-3P-1", "type": "authorization", "version": "2",
+              "proof_scope": "authorization_boundary", "selector": selector,
+              "expected_value": expected, "identity_count": 3,
+              "same_operation": True, "same_resource": True}
+    bindings = {
+        "scope_epoch": campaign.get("scope_epoch") or universe.get("scope_epoch"),
+        "target_build": universe.get("target_build") or universe.get("snapshot_hash", "")[:16],
+        "operation_id": operation["id"],
+        "operation_signature": engine.operation_signature(operation),
+        "session": {"session_id": normal_session["id"], "generation": normal_session.get("generation", 1),
+                    "actor_id": normal_actor["id"]},
+        "identities": identities,
+        "resource": {"resource_id": resource["id"], "revision": resource.get("revision", 1)},
+        "fixture": None,
+        "consumer_context": {"input_key": hypothesis.get("input_key"), "input": entry},
+    }
+    pack, technique_spec = _reviewed_technique(hypothesis)
+    provider_profile = "native_http_three_identity"
+    if technique_spec is not None:
+        if not technique_spec.get("provider_profiles"):
+            return {"status": "blocked", "missing": ["reviewed_provider_profile"],
+                    "reason": "The reviewed TechniqueSpec has no executable provider profile."}
+        provider_profile = technique_spec["provider_profiles"][0]
+        oracle["version"] = technique_spec["oracle"]["version"]
+    recipe = new_recipe(
+        hypothesis=hypothesis,
+        provider={"name": "http", "profile": provider_profile, "version": "2"},
+        technique_pack=pack,
+        bindings=bindings,
+        control_groups=[{"id": "three_principal", "identity_role": "allowed/forbidden/anonymous",
+                         "controls": controls}],
+        oracle=oracle,
+        steps=["allowed 主体读取同一资源", "forbidden 主体读取同一资源", "anonymous 对照读取", "按 authorization 判据比较"],
+        limits={"step_total": 3, "time_ms": 120000, "max_writes": 0, "effect": "read_only",
+                "identity_count": 3, "same_resource": True},
+        variables={"label": {"source": "caller", "max_length": 128}},
+        private_manifest={"control_groups": [{"id": "three_principal",
+            "identity_role": "allowed/forbidden/anonymous", "controls": controls}],
+            "bindings": bindings, "oracle": oracle},
+        campaign_id=campaign["id"], universe_id=universe["id"])
+    return {"status": "ready", "recipe": recipe}
 
 
 def _resource(project, operation, session):
@@ -61,6 +191,19 @@ def _resource(project, operation, session):
                 not session or resource.get("owner_actor_id") == session.get("actor_id")):
             return resource
     return None
+
+
+def _reviewed_technique(hypothesis):
+    """Resolve the exact reviewed pack/spec for a non-legacy hypothesis."""
+    if not hypothesis.get("pack_id"):
+        return None, None
+    from ..techniques import default_catalog
+    entry = default_catalog().entry(hypothesis.get("technique_id"))
+    if entry is None or entry["pack"].get("pack_id") != hypothesis.get("pack_id") \
+            or entry["pack"].get("version") != hypothesis.get("pack_version") \
+            or entry["pack"].get("digest") != hypothesis.get("pack_digest"):
+        raise ValueError("The Hypothesis TechniquePack binding is not the current reviewed resource")
+    return entry["pack"], entry["technique"]
 
 
 def _input(operation, input_key):
@@ -144,8 +287,8 @@ def _request_for(operation, entry, value, resource=None):
             pairs.append((selector, str(external_id)))
             query = urlencode(pairs)
         elif location == "path":
-            parsed = urlsplit(parsed._replace(path=parsed.path.replace(
-                "{" + str(selector) + "}", quote(str(external_id), safe=""))))
+            parsed = parsed._replace(path=parsed.path.replace(
+                "{" + str(selector) + "}", quote(str(external_id), safe="")))
     url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, ""))
     request = {"url": url, "method": operation.get("method"), "headers": headers or {}}
     if body is not None:
@@ -167,8 +310,8 @@ def build(project, campaign, universe, hypothesis):
     session = _first_session(project, operation)
     resource = _resource(project, operation, session)
     if hypothesis.get("family") == "access_control":
-        return {"status": "blocked", "missing": ["verified_principal_and_roles"],
-                "reason": "Access-control recipes require a dedicated 3-way principal control provider (anonymous/allowed/forbidden); do not reuse one session."}
+        return _access_control_recipe(
+            project, campaign, universe, hypothesis, operation, entry, resource)
     from ..domain.repository import Repository
     fixture = next((row for row in Repository(project).list("fixture", limit=None)[0]
                     if row.get("operation_id") == operation["id"]
@@ -245,9 +388,22 @@ def build(project, campaign, universe, hypothesis):
         # Normal/negative are explicitly unobserved, never mislabeled as reads.
         for control in controls:
             control["dispatch"] = control["role"] == "attack"
+    pack, technique_spec = _reviewed_technique(hypothesis)
+    provider_profile = "native_http_read" if effect == "read_only" else "native_http_fixture_write"
+    if technique_spec is not None:
+        if not technique_spec.get("provider_profiles"):
+            return {"status": "blocked", "missing": ["reviewed_provider_profile"],
+                    "reason": "The reviewed TechniqueSpec has no executable provider profile."}
+        if oracle["type"] != technique_spec["oracle"]["type"] \
+                or oracle["proof_scope"] != technique_spec["proof_scope"]:
+            return {"status": "blocked", "missing": ["typed_oracle_implementation"],
+                    "reason": "The generic family adapter does not implement this TechniqueSpec oracle; retain a capability gap."}
+        provider_profile = technique_spec["provider_profiles"][0]
+        oracle["version"] = technique_spec["oracle"]["version"]
     recipe = new_recipe(
         hypothesis=hypothesis,
-        provider={"name": "http", "profile": "native_http_read" if effect == "read_only" else "native_http_fixture_write", "version": "1"},
+        provider={"name": "http", "profile": provider_profile, "version": "1"},
+        technique_pack=pack,
         bindings=bindings,
         control_groups=[{"id": "primary", "identity_role": session.get("actor_id") if session else "anonymous",
                          **({"execution_strategy": execution_strategy} if execution_strategy else {}),

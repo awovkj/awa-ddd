@@ -10,6 +10,11 @@ from __future__ import annotations
 from urllib.parse import urlsplit
 
 from .common import digest, enum, integer, mapping, optional_text, sequence, stable_id, text, utc_now
+from ..store import EngineError, canonical
+
+MAX_RECORD_BYTES = 4 * 1024 * 1024
+UNIVERSE_COLLECTIONS = ("origins", "routes", "pages", "functions", "operations", "inputs", "consumers", "sources")
+UNIVERSE_SERIALIZATION = "awa-universe-manifest/v1"
 
 SOURCE_KINDS = {"scope_declaration", "registered_operation", "page_ledger", "imported_route",
                 "imported_operation", "runtime_observation", "manual_declaration"}
@@ -40,7 +45,7 @@ def _route_template(url):
 def new_universe(*, scope_epoch, origins, routes, pages, functions, operations, inputs,
                  consumers, sources, unknown_counts, completeness_level="declared_only",
                  target_build=None, target_build_provenance=None,
-                 site_wide_discovery_allowed=False):
+                 site_wide_discovery_allowed=False, defer_storage_budget=False):
     enum(completeness_level, "completeness_level", COMPLETENESS_LEVELS)
     target_build = (optional_text(target_build, "target_build", maximum=256)
                     or "unknown")
@@ -77,7 +82,174 @@ def new_universe(*, scope_epoch, origins, routes, pages, functions, operations, 
         "consumers", "sources", "unknown_counts", "completeness_level",
         "site_wide_discovery_allowed", "target_build", "target_build_provenance")})
     document["id"] = stable_id("UNI", document["snapshot_hash"])
+    if not defer_storage_budget:
+        require_storage_budget(document)
+    # With defer_storage_budget the caller persists through Repository, which
+    # splits an oversized Universe into one bounded manifest plus immutable child
+    # pages.  Nothing is truncated: the same document is rebuilt on read, and the
+    # manifest's own `serialization` field is the only paged-mode marker.
     return document
+
+
+def storage_size(document):
+    """Return the exact canonical UTF-8 record size used by the document store."""
+    return len(canonical(document).encode("utf-8"))
+
+
+def require_storage_budget(document, *, max_record_bytes=MAX_RECORD_BYTES):
+    """Fail before persistence with a recoverable manifest+children alternative."""
+    actual = storage_size(document)
+    if type(max_record_bytes) is not int or not 1024 <= max_record_bytes <= MAX_RECORD_BYTES:
+        raise EngineError("record_budget", "Universe record budget must be in 1024..4194304 bytes")
+    if actual > max_record_bytes:
+        raise EngineError("record_budget", "Universe exceeds the single-record budget; serialize manifest and child pages", {
+            "actual_bytes": actual, "max_bytes": max_record_bytes, "recoverable": True,
+            "next_action": "universe.serialize_pages", "serialization": UNIVERSE_SERIALIZATION,
+        })
+    return actual
+
+
+def _universe_child(universe, collection, page_index, offset, items):
+    row = {
+        "schema": 1,
+        "serialization": UNIVERSE_SERIALIZATION,
+        "universe_id": universe["id"],
+        "universe_snapshot_hash": universe["snapshot_hash"],
+        "collection": collection,
+        "page_index": page_index,
+        "offset": offset,
+        "items": items,
+        "items_sha256": digest(items),
+    }
+    row["id"] = stable_id("UP", {key: row[key] for key in (
+        "universe_id", "universe_snapshot_hash", "collection", "page_index", "offset", "items_sha256")})
+    return row
+
+
+def serialize_universe(universe, *, max_record_bytes=MAX_RECORD_BYTES, max_items_per_page=1000):
+    """Losslessly split a Universe into one bounded manifest and child pages.
+
+    Storage integration can persist the returned records independently.  No
+    truncated status payload is used as a substitute for these complete pages.
+    Sizing is incremental: every item is serialized once, so a 200k-route
+    Universe stays linear instead of re-encoding a growing page per item.
+    """
+    if not isinstance(universe, dict) or not universe.get("id") or not universe.get("snapshot_hash"):
+        raise EngineError("invalid_input", "A Universe with stable id and snapshot_hash is required")
+    if type(max_items_per_page) is not int or not 1 <= max_items_per_page <= 10000:
+        raise EngineError("pagination", "max_items_per_page must be in 1..10000")
+    if type(max_record_bytes) is not int or not 1024 <= max_record_bytes <= MAX_RECORD_BYTES:
+        raise EngineError("record_budget", "Universe record budget must be in 1024..4194304 bytes")
+    children, descriptors = [], {}
+    for collection in UNIVERSE_COLLECTIONS:
+        values = universe.get(collection, [])
+        if not isinstance(values, list):
+            raise EngineError("invalid_input", f"Universe collection {collection} must be an array")
+        pages, pending, pending_bytes, offset = [], [], 0, 0
+        digits = max(len(str(len(values))), 1)
+        # Conservative envelope: empty-page metadata with the widest page index and
+        # offset this collection can produce, so the estimate never under-counts.
+        overhead = storage_size(_universe_child(universe, collection, 10 ** digits, 10 ** digits, []))
+
+        def emit(items, start):
+            child = _universe_child(universe, collection, len(pages), start, items)
+            if storage_size(child) > max_record_bytes:
+                if len(items) == 1:
+                    raise EngineError("record_budget", "One Universe child item exceeds the recoverable page budget", {
+                        "collection": collection, "offset": start,
+                        "actual_bytes": storage_size(child), "max_bytes": max_record_bytes,
+                        "recoverable": True, "next_action": "universe.normalize_child",
+                    })
+                middle = len(items) // 2
+                emit(items[:middle], start)
+                emit(items[middle:], start + middle)
+                return
+            children.append(child)
+            pages.append({"id": child["id"], "page_index": child["page_index"],
+                          "offset": child["offset"], "count": len(child["items"]),
+                          "items_sha256": child["items_sha256"]})
+
+        def flush():
+            nonlocal pending, pending_bytes, offset
+            if not pending:
+                return
+            emit(pending, offset)
+            offset += len(pending)
+            pending, pending_bytes = [], 0
+
+        for item in values:
+            item_bytes = storage_size(item) + 1
+            if pending and (len(pending) >= max_items_per_page
+                            or overhead + pending_bytes + item_bytes > max_record_bytes):
+                flush()
+            pending.append(item)
+            pending_bytes += item_bytes
+            if len(pending) >= max_items_per_page:
+                flush()
+        if pending:
+            flush()
+        if offset != len(values):
+            raise EngineError("pagination", "Universe page offsets do not cover the source collection")
+        descriptors[collection] = {"total": len(values), "pages": pages}
+    manifest = {key: value for key, value in universe.items() if key not in UNIVERSE_COLLECTIONS}
+    manifest.update({key: [] for key in UNIVERSE_COLLECTIONS})
+    manifest["serialization"] = UNIVERSE_SERIALIZATION
+    manifest["collections"] = descriptors
+    require_storage_budget(manifest, max_record_bytes=max_record_bytes)
+    return {"manifest": manifest, "children": children,
+            "summary": {"collection_total": len(UNIVERSE_COLLECTIONS), "child_page_total": len(children),
+                        "item_total": sum(item["total"] for item in descriptors.values()),
+                        "max_record_bytes": max_record_bytes}}
+
+
+def deserialize_universe(manifest, children):
+    """Authenticate and rebuild all pages, rejecting gaps, overlap and extras."""
+    if not isinstance(manifest, dict) or manifest.get("serialization") != UNIVERSE_SERIALIZATION \
+            or not isinstance(manifest.get("collections"), dict) or not isinstance(children, list):
+        raise EngineError("invalid_input", "Invalid Universe manifest+children envelope")
+    by_id = {}
+    for child in children:
+        if not isinstance(child, dict) or child.get("id") in by_id:
+            raise EngineError("pagination", "Duplicate or invalid Universe child page")
+        expected = _universe_child({"id": child.get("universe_id"),
+                                    "snapshot_hash": child.get("universe_snapshot_hash")},
+                                   child.get("collection"), child.get("page_index"),
+                                   child.get("offset"), child.get("items", []))
+        if child.get("id") != expected["id"] or child.get("items_sha256") != expected["items_sha256"]:
+            raise EngineError("pagination", "Universe child page identity or digest is invalid")
+        by_id[child["id"]] = child
+    result = {key: value for key, value in manifest.items()
+              if key not in set(UNIVERSE_COLLECTIONS) | {"serialization", "collections"}}
+    used = set()
+    for collection in UNIVERSE_COLLECTIONS:
+        descriptor = manifest["collections"].get(collection)
+        if not isinstance(descriptor, dict) or type(descriptor.get("total")) is not int \
+                or not isinstance(descriptor.get("pages"), list):
+            raise EngineError("pagination", "Universe manifest is missing a collection descriptor")
+        values, offset = [], 0
+        for index, page in enumerate(descriptor["pages"]):
+            child = by_id.get(page.get("id"))
+            if child is None or child["collection"] != collection or child["page_index"] != index \
+                    or child["offset"] != offset or len(child["items"]) != page.get("count") \
+                    or child["items_sha256"] != page.get("items_sha256") \
+                    or child["universe_id"] != manifest.get("id") \
+                    or child["universe_snapshot_hash"] != manifest.get("snapshot_hash"):
+                raise EngineError("pagination", "Universe child pages are incomplete or out of order")
+            values.extend(child["items"])
+            offset += len(child["items"])
+            used.add(child["id"])
+        if offset != descriptor["total"]:
+            raise EngineError("pagination", "Universe collection total does not match its pages")
+        result[collection] = values
+    if used != set(by_id):
+        raise EngineError("pagination", "Universe envelope contains unreferenced child pages")
+    snapshot_hash = digest({key: result[key] for key in (
+        "scope_epoch", "origins", "routes", "pages", "functions", "operations", "inputs",
+        "consumers", "sources", "unknown_counts", "completeness_level",
+        "site_wide_discovery_allowed", "target_build", "target_build_provenance")})
+    if snapshot_hash != manifest.get("snapshot_hash") or result.get("id") != stable_id("UNI", snapshot_hash):
+        raise EngineError("pagination", "Rebuilt Universe snapshot hash does not match its manifest")
+    return result
 
 
 def route_record(*, path_template, source_kind, source_ref, dynamic_params=None,

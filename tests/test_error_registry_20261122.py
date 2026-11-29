@@ -298,11 +298,11 @@ class ErrorRegistryTest(unittest.TestCase):
         cls.dynamic = _audit_dynamic_validators()
 
     def test_publication_partitions_remain_auditable(self):
-        self.assertEqual(358, len(_PUBLICATION_S1_ERROR_CODES))
-        self.assertEqual(138, len(_PUBLICATION_S2_ERROR_CODES))
+        self.assertEqual(359, len(_PUBLICATION_S1_ERROR_CODES))
+        self.assertEqual(220, len(_PUBLICATION_S2_ERROR_CODES))
         self.assertEqual(21, len(_PUBLICATION_S3_ERROR_CODES))
         self.assertEqual(
-            515,
+            598,
             len(
                 _PUBLICATION_S1_ERROR_CODES
                 | _PUBLICATION_S2_ERROR_CODES
@@ -311,9 +311,9 @@ class ErrorRegistryTest(unittest.TestCase):
         )
 
     def test_literal_error_constructors_are_registered(self):
-        self.assertEqual(1516, self.constructions.call_count)
-        self.assertEqual(1492, self.constructions.resolved_call_count)
-        self.assertEqual(487, len(self.constructions.codes))
+        self.assertEqual(1809, self.constructions.call_count)
+        self.assertEqual(1782, self.constructions.resolved_call_count)
+        self.assertEqual(570, len(self.constructions.codes))
         self.assertEqual(set(), self.constructions.codes - STATIC_ERROR_CODES)
 
     def test_only_three_common_parameter_forwards_are_unresolved(self):

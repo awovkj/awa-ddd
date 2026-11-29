@@ -14,7 +14,7 @@ from ..domain.receipt import evaluate_receipt
 from ..domain.repository import Repository
 from .hypotheses import family_applicability
 
-TERMINAL_HYPOTHESIS = {"supported", "refuted", "inconclusive", "not_applicable"}
+TESTED_HYPOTHESIS = {"supported", "refuted"}
 
 
 def _page_visited(page):
@@ -151,7 +151,7 @@ def compute(project, campaign_id):
     declared = sum(row.get("consumer_status") == "declared" for row in inputs)
     consumer = consumer_claim(inputs=len(inputs), declared=declared)
     applicable = [row for row in hypotheses if row.get("status") != "not_applicable"]
-    tested = [row for row in applicable if row.get("status") in TERMINAL_HYPOTHESIS]
+    tested = [row for row in applicable if row.get("status") in TESTED_HYPOTHESIS]
     dispositioned = [row for row in hypotheses if row.get("status") not in {"unplanned", "ready", "running"}]
     outcomes = Counter(row.get("status") for row in hypotheses)
     hypothesis = hypothesis_claim(total=len(hypotheses), applicable=len(applicable), tested=len(tested),

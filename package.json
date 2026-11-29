@@ -1,6 +1,6 @@
 {
   "name": "awa-ddd",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "Evidence-driven security assessment for DeepSeek Harness with discovery-only SRC policy and versioned redteam evidence exchange.",
   "type": "module",
   "license": "MIT",

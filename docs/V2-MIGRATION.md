@@ -1,6 +1,6 @@
 # AWA-DDD 2.0 迁移与兼容
 
-本文描述当前 2.3.0 工作树中的 V1/V2 兼容实现。迁移、回滚、CompletionEvaluator 和 V2 acceptance 已通过本地 Python 全量回归；真实 campaign、用户已有库迁移和部署环境仍需独立核验。发行采用条件及实际证据见 [升级说明](UPGRADE-20261121-SOURCE-LEDGER.md#验证状态)，本地 fixture 通过不代表用户生产库已经迁移。
+本文描述当前 2.5.0 工作树中的 V1/V2 兼容实现。迁移、回滚、CompletionEvaluator 和 V2 acceptance 已通过本地 Python 全量回归；真实 campaign、用户已有库迁移和部署环境仍需独立核验。发行采用条件及实际证据见 [升级说明](UPGRADE-20261121-SOURCE-LEDGER.md#验证状态)，本地 fixture 通过不代表用户生产库已经迁移。
 
 ## 1. 模式
 

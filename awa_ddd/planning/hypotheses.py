@@ -85,14 +85,34 @@ def _push(rows, seen, hypothesis):
     rows.append(hypothesis)
 
 
-def generate_hypotheses(universe, known_cases=None, *, campaign_id=None):
+def generate_hypotheses(universe, known_cases=None, *, campaign_id=None,
+                        technique_catalog=None, catalog=None):
     """Return (hypotheses, limited) without writing to the repository."""
+    if technique_catalog is not None and catalog is not None and technique_catalog is not catalog:
+        raise ValueError("Pass only one TechniqueCatalog instance")
+    technique_catalog = technique_catalog or catalog
     operations = _operation_lookup(universe)
     hypothesis_rows, seen = [], set()
     limited = False
     scope_epoch = universe.get("scope_epoch")
     target_build = universe.get("target_build") or "unknown"
     universe_id = universe.get("id")
+
+    def technique_fields(family, protocol):
+        """Use exactly one reviewed family mechanism; ambiguity stays legacy."""
+        if technique_catalog is None:
+            return {}
+        candidates = technique_catalog.candidates(family=family, protocol=protocol or "http")
+        if len(candidates) != 1:
+            return {}
+        entry = candidates[0]
+        return {
+            "technique_id": entry["technique"]["technique_id"],
+            "security_property": entry["technique"]["security_property"],
+            "pack_id": entry["pack"]["pack_id"],
+            "pack_version": entry["pack"]["version"],
+            "pack_digest": entry["pack"]["digest"],
+        }
 
     def create(**kwargs):
         return new_hypothesis(
@@ -118,9 +138,11 @@ def generate_hypotheses(universe, known_cases=None, *, campaign_id=None):
                 planned.append(("generic", "needs_consumer", context))
             for family, prop, missing in planned:
                 status = "blocked" if consumer_unknown or any(item in {"actual_input_consumer"} for item in missing) else "ready"
+                technique = technique_fields(family, operation.get("protocol"))
+                mechanism_property = technique.pop("security_property", prop)
                 _push(hypothesis_rows, seen, create(
                     family=family,
-                    security_property=prop,
+                    security_property=mechanism_property,
                     operation_id=op_id,
                     input_key=entry.get("input_key"),
                     relation={"actor": "any", "resource": "any"},
@@ -134,6 +156,7 @@ def generate_hypotheses(universe, known_cases=None, *, campaign_id=None):
                     priority={"family": family, "input": entry.get("name")},
                     missing_context=missing if status == "blocked" else [],
                     status=status,
+                    **technique,
                 ))
 
         auth = operation.get("auth")
@@ -185,9 +208,12 @@ def generate_hypotheses(universe, known_cases=None, *, campaign_id=None):
     for case in known_cases or []:
         case = case if isinstance(case, dict) else {}
         op_id = _known_case_operation(case, operations)
+        known_technique = technique_fields(case.get("family") or "generic", "http")
+        known_property = known_technique.pop(
+            "security_property", case.get("mechanism") or "known_case_mechanism")
         _push(hypothesis_rows, seen, create(
             family=case.get("family") or "generic",
-            security_property=case.get("mechanism") or "known_case_mechanism",
+            security_property=known_property,
             operation_id=op_id,
             input_key=case.get("dedupe_key"),
             scope_epoch=scope_epoch, target_build=target_build,
@@ -195,7 +221,8 @@ def generate_hypotheses(universe, known_cases=None, *, campaign_id=None):
             known_case_id=case.get("id"),
             statement=f"已知案例 {case.get('id')}：{case.get('mechanism')} 在 {case.get('method')} {case.get('url')} 是否真实存在；案例只作选题。",
             missing_context=["exact_authorized_url"] if not operations else [],
-            status="ready" if operations else "blocked"))
+            status="ready" if operations else "blocked",
+            **known_technique))
 
     hypothesis_rows.sort(key=lambda row: (row["family"], row["operation_id"], row.get("input_key") or "", row["id"]))
     limited = len(hypothesis_rows) >= MAX_HYPOTHESES
