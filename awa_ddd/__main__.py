@@ -22,7 +22,11 @@ def _dispatch(workspace,action,args):
     from .contracts import CONTRACTS, ALL_CONTRACTS, NO_PROJECT
     if isinstance(action, str) and action in ALL_CONTRACTS and action not in NO_PROJECT and isinstance(args, dict) and args.get("project_id") is not None:
         from .publication import invoke
-        with Project(workspace, args["project_id"]) as project:
+        # A migration dry-run must not create WAL files, tables or indexes in the
+        # caller's database. Open the read-only snapshot view up front instead of
+        # constructing a writable Project and downgrading afterwards.
+        preview = action == "project.migrate" and (args.get("mode") or "dry_run") == "dry_run"
+        with Project(workspace, args["project_id"], read_only=preview) as project:
             return invoke(project, action, args, _project_dispatch)
     validate_action_args(action, args)
     if action=="action.help":

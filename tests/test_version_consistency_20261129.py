@@ -49,6 +49,35 @@ class VersionConsistencyTests(unittest.TestCase):
         self.assertEqual(set(ALL_CONTRACTS), set(GROUPS) and {a for names in GROUPS.values() for a in names} | {a for names in V2_GROUPS.values() for a in names})
         self.assertEqual(len(CONTRACTS), v1_total)
 
+    def test_v2_surface_matches_the_node_action_catalog(self):
+        """The Node bridge and the Python contracts must describe one surface.
+
+        The previous suite only pinned the V1 count, so the V2 groups drifted from
+        the documentation without any failure.
+        """
+        source = (ROOT / "src" / "actions.mjs").read_text(encoding="utf-8")
+        start = source.index("export const V2_ACTION_GROUPS")
+        block = source[start:source.index("Object.freeze(", start)]
+        node_groups = {}
+        for group, body in re.findall(r"(\w+):\s*\[([^\]]*)\]", source[start:source.index("));", start)]):
+            node_groups[group] = re.findall(r"'([^']+)'", body)
+        self.assertTrue(node_groups, block[:200])
+        python_groups = {name: list(actions) for name, actions in V2_GROUPS.items()}
+        self.assertEqual(set(node_groups), set(python_groups))
+        for group, actions in python_groups.items():
+            self.assertEqual(sorted(node_groups[group]), sorted(actions), group)
+        self.assertEqual(len({action for names in V2_GROUPS.values() for action in names}),
+                         len({action for names in node_groups.values() for action in names}))
+
+    def test_v2_documentation_counts_match_runtime(self):
+        v2_total = len({action for names in V2_GROUPS.values() for action in names})
+        v1_total = len({action for names in GROUPS.values() for action in names})
+        union_total = len(set(ALL_CONTRACTS))
+        architecture = (ROOT / "docs" / "V2-ARCHITECTURE.md").read_text(encoding="utf-8")
+        self.assertIn(f"v2 为六组 {v2_total} 个动作", architecture)
+        self.assertIn(f"并集 {union_total} 个", architecture)
+        self.assertIn(f"10 组 {v1_total} 个动作", architecture)
+
 
 if __name__ == "__main__":
     unittest.main()

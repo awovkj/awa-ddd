@@ -175,7 +175,7 @@ def _build(project):
         "candidate_states": candidates, "assessment_policy": mode_status(project),
         "parameter_summary": inventory["parameter_coverage_snapshot"]["summary"],
         "browser_testing_summary": browser_summary, "browser_followup_summary": followup_summary,
-        "category_matrix": matrix, "technical_blindspots": completeness._blindspots(inventory, matrix),
+        "category_matrix": matrix, "technical_blindspots": completeness._blindspots(inventory, matrix, project),
         "candidate_proof_accounted": len(inventory["proof_resolved_candidates"]),
         "administrative_reviews": len(inventory.get("reviewed_admin", [])),
         "layers": {"registered": {"operations": len(inventory["operations"]), "inputs": evaluated["inputs"]},

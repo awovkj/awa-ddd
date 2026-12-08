@@ -21,6 +21,13 @@ POLICY_FIELDS = ("url", "method", "protocol", "operation_name", "content_type",
 # Fields whose change is purely additive/descriptive and never invalidates a capture.
 BENIGN_FIELDS = ("inputs", "sources", "created_at")
 
+# Declaring a previously unknown access policy does not rewrite what was actually
+# sent. The capture already records the actor/session that carried it (or none), so
+# the request's real authorization is a fact on the evidence, not a guess in the
+# operation. Refining `unknown` therefore keeps the observation current; only a
+# change between two *known* policies re-interprets an already-classified request.
+REFINEMENT_SOURCE = "unknown"
+
 
 def policy_snapshot(operation):
     """The interpretation-relevant subset of an operation record."""
@@ -58,7 +65,10 @@ def compatibility(operation, evidence, signature):
 
     An evidence record captured under this operation stays usable when either
     - its recorded policy digest equals the current interpretation-relevant policy, or
-    - (legacy evidence written before digests existed) its operation signature matches.
+    - (legacy evidence written before digests existed) its operation signature matches, or
+    - the only interpretation-relevant change is an `auth` refinement away from
+      `unknown`, which describes the operation better without altering the request
+      that was actually sent.
 
     `signature` is the caller's operation_signature(operation); passing it in keeps this
     module free of a circular import with engine.py.
@@ -70,9 +80,13 @@ def compatibility(operation, evidence, signature):
         return evidence.get("operation_signature") == signature, {"mode": "legacy_signature"}
     if recorded == current:
         return True, {"mode": "policy_digest"}
+    changes = describe_change(evidence.get("policy_snapshot") or {}, operation)
+    if changes and all(change["field"] == "auth" and change["captured"] == REFINEMENT_SOURCE
+                       for change in changes):
+        return True, {"mode": "policy_refinement", "changes": changes}
     return False, {
         "mode": "policy_digest",
         "recorded": recorded,
         "current": current,
-        "changes": describe_change(evidence.get("policy_snapshot") or {}, operation),
+        "changes": changes,
     }

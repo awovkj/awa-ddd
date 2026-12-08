@@ -1,6 +1,6 @@
 # AWA-DDD 2.0 架构
 
-设计基线：2.0.0；当前实现：2.5.0。设计输入：`awa-ddd-2.0-refactor-plan.md`（0.13）与 `awa-ddd-2.0-plan-review.md`（21 项评审）。本文件描述实际实现；2.4.0 证明、fixture、Universe 与运行时加固见 [加固说明](UPGRADE-20261122-HARDENING.md)，2.5.0 技术包/受控 Provider/证据闭环见 [升级说明](UPGRADE-20261129-TECHNIQUE-PROVIDER.md)，历史回归与发行采用条件见 [来源账本说明](UPGRADE-20261121-SOURCE-LEDGER.md#验证状态)。
+设计基线：2.0.0；当前实现：2.5.1。设计输入：`awa-ddd-2.0-refactor-plan.md`（0.13）与 `awa-ddd-2.0-plan-review.md`（21 项评审）。本文件描述实际实现；2.4.0 证明、fixture、Universe 与运行时加固见 [加固说明](UPGRADE-20261122-HARDENING.md)，2.5.0 技术包/受控 Provider/证据闭环见 [升级说明](UPGRADE-20261129-TECHNIQUE-PROVIDER.md)，历史回归与发行采用条件见 [来源账本说明](UPGRADE-20261121-SOURCE-LEDGER.md#验证状态)。
 
 ## 1. 主线
 
@@ -49,7 +49,7 @@ v2 模式（`assessmentModel: "v2"`）注册六组：
 | `awa_report` | `report.matrix/build/compare/artifact` |
 | `awa_admin` | 旧 project/identity/resource/help 动作 |
 
-默认 `v1` 提供 10 组 75 个动作；v2 为六组 48 个动作，与 V1 共享 17 个，并集 106 个。v2 动作在 Python `ALL_CONTRACTS` 校验；`action.help` 默认返回 v1 目录，`action.help {catalog:"v2"}` 返回六组目录。旧项目不需要重新创建。
+默认 `v1` 提供 10 组 90 个动作；v2 为六组 68 个动作，与 V1 共享 37 个，并集 121 个。v2 动作在 Python `ALL_CONTRACTS` 校验；`action.help` 默认返回 v1 目录，`action.help {catalog:"v2"}` 返回六组目录。旧项目不需要重新创建。
 
 ## 5. Proof profile（对 R01 的落地）
 

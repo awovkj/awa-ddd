@@ -477,6 +477,10 @@ def _frontier_state(project, campaign, matrix):
 
     rounds = {}
     receipt_ids = []
+    # Two "rounds" built from different evidence *subsets* of the same run are one
+    # observation of the target, not two independent reviews. Track the originating
+    # run set so a split of one run cannot satisfy the two-round requirement.
+    round_runs = {}
     for receipt, _evaluation in current_receipts(
             project, "frontier", campaign["id"]):
         material = receipt.get("material") or {}
@@ -497,10 +501,17 @@ def _frontier_state(project, campaign, matrix):
                 + ":" + str(material.get("round_sha256"))):
             continue
         rounds.setdefault(material["round_sha256"], receipt["id"])
+        run_key = tuple(sorted(set(material.get("run_ids") or [])))
+        # Only compare rounds that actually declare their originating runs. A legacy
+        # receipt without `run_ids` keeps its previous distinct-hash semantics.
+        if run_key:
+            round_runs.setdefault(material["round_sha256"], run_key)
         receipt_ids.append(receipt["id"])
+    independent = {key for key in round_runs.values() if key}
+    enough = len(rounds) >= 2 and (not round_runs or len(independent) >= 2)
     return {
         "frontier_rounds": len(rounds),
-        "frontier_current": len(rounds) >= 2,
+        "frontier_current": enough,
         "frontier_receipt_ids": sorted(set(receipt_ids)),
     }
 
@@ -626,7 +637,8 @@ def review_frontier(project, args):
 
     repository = Repository(project)
     campaign = _campaign(project, args.get("campaign_id"))
-    if campaign.get("state") != "active":
+    from ..domain.campaign import RESUMABLE_STATES
+    if campaign.get("state") not in RESUMABLE_STATES:
         fail("v2_campaign_state",
              "Frontier review requires an active campaign")
     universe = repository.get("universe", campaign["universe_id"])
@@ -666,6 +678,14 @@ def review_frontier(project, args):
         for row in observations
         for evidence_id in row["evidence_ids"]
     })
+    # Bind the round to the durable runs that produced its observations. Without this
+    # the two-round gate could be satisfied by splitting one run's evidence.
+    run_ids = sorted({
+        run["id"]
+        for run in repository.list_campaign("run", campaign["id"], limit=None)[0]
+        if set(run.get("evidence_ids") or []) & set(evidence_ids)
+    })
+    material["run_ids"] = run_ids
     dependencies.extend(evidence_dependencies(project, evidence_ids))
     reviewer_id = text(
         args.get("reviewer_id") or "campaign.review_frontier",
@@ -788,6 +808,11 @@ def _work_categories(active_hypotheses, runs, gaps, universe):
         )
         if status in {"unplanned", "ready"}:
             ready.add(identity)
+        elif status == "inconclusive":
+            # `inconclusive` is a terminal *outcome*, not a dead end: the state machine
+            # allows it back to `ready`. It used to be counted in `remaining` while
+            # belonging to no actionable bucket, so a campaign could never converge.
+            review.add("inconclusive:" + identity)
         elif status == "running":
             if unknown_runs:
                 effect_unknown.add(identity)
@@ -1158,7 +1183,16 @@ def checkpoint(project, args):
                             frontier_receipt_ids=frontier["frontier_receipt_ids"],
                             label=args.get("label"))
     repository.add("checkpoint", row, immutable=True)
-    campaign["rounds"] = int(campaign.get("rounds", 0)) + 1
+    # `max_rounds` was stored and displayed but never enforced, so a campaign could
+    # run unbounded. The limit is a declared budget: refuse the checkpoint that would
+    # exceed it instead of silently accepting it.
+    limit = campaign.get("max_rounds")
+    used = int(campaign.get("rounds", 0))
+    if type(limit) is int and limit > 0 and used + 1 > limit:
+        fail("v2_campaign_budget",
+             "The campaign reached its declared max_rounds; raise the budget explicitly or finish",
+             {"max_rounds": limit, "rounds": used, "checkpoint_id": row["id"]})
+    campaign["rounds"] = used + 1
     repository.save("campaign", campaign)
     continuation, bounded_ids = _continuation(project, campaign, matrix)
     return {

@@ -52,12 +52,16 @@ def _row(provider, *, installed, configured, catalog_verified, profile_supported
     }
 
 
-def snapshot(project):
-    """Compose current readiness from local configuration/probe records; no target traffic."""
+def snapshot(project, *, runs=None):
+    """Compose current readiness from local configuration/probe records; no target traffic.
+
+    ``runs`` lets a caller that already holds the run table pass it in, so building a
+    readiness view inside an inventory build does not re-list runs.
+    """
     repository = Repository(project, read_only=False)
     configured_rows = {row["provider"]: row for row in repository.list("capability", limit=None)[0]}
     tool_configs = {row["id"]: row for row in project.list("tool_config")}
-    probe_runs = [row for row in project.list("run") if row.get("action") == "probe"]
+    probe_runs = [row for row in (project.list("run") if runs is None else runs) if row.get("action") == "probe"]
     by_adapter = {}
     for run in probe_runs:
         by_adapter[run.get("adapter")] = run
@@ -86,10 +90,22 @@ def snapshot(project):
                              profile_supported=installed, authorized=configured_ok, ready=installed and configured_ok,
                              evidence={"probe_run_id": run.get("id") if run else None},
                              reasons=[] if installed and configured_ok else ["probe_required"]))
-        else:
-            rows.append(_row("tscanplus", installed=False, configured=False, catalog_verified=False,
-                             profile_supported=False, authorized=False, ready=False,
-                             reasons=["unconfigured", "loopback_mcp_required"]))
+        elif provider == "tscanplus":
+            # tscanplus.probe persists its real result under config.external_tools.
+            # Reading only tool_configs left a successfully probed scanner permanently
+            # reported as `unconfigured`, which is why nothing ever recommended it.
+            state = (project.config.get("external_tools") or {}).get("tscanplus") or {}
+            run = by_adapter.get("tscanplus")
+            probed = bool(state.get("probe_run_id") and state.get("mcp_url") and state.get("scanner_project"))
+            if not probed and run and run.get("available"):
+                probed = True
+            rows.append(_row("tscanplus", installed=probed, configured=probed,
+                             catalog_verified=bool(state.get("catalog_sha256") or run and run.get("catalog_complete")),
+                             profile_supported=probed, authorized=probed, ready=probed,
+                             evidence={"probe_run_id": state.get("probe_run_id") or (run.get("id") if run else None),
+                                       "catalog_sha256": state.get("catalog_sha256"),
+                                       "scanner_project": state.get("scanner_project")},
+                             reasons=[] if probed else ["unconfigured", "loopback_mcp_required"]))
     return {"providers": rows, "policy": "installed != configured != ready; recipe-specific readiness is checked before execution.",
             "requests_sent": 0}
 

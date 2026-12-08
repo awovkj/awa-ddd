@@ -2,6 +2,13 @@
 
 本文件记录 [优化升级方案](OPTIMIZATION-UPGRADE-20261129.md) 在当前源码中的实际落地范围、契约变化、回归结果与仍未闭合的缺口。**它只描述本工作区实际实现，不把方案条目当作已经完成。**
 
+## 0. 2.5.1（2026-12-07 审计与升级）
+
+版本字段统一升为 **2.5.1**（`package.json`、`package-lock.json`、`pyproject.toml`、`awa_ddd/__init__.py`）。本轮内容见
+[OPTIMIZATION-UPGRADE-20261207.md](OPTIMIZATION-UPGRADE-20261207.md)，主要修复：未入账探测硬门禁、V2 公共登记链路、
+部分交付后可恢复、判据语义分层、无输入操作闭环、能力快照由真实 probe 派生、`remote_state_unknown` 可恢复、
+`max_rounds`/`inconclusive`/frontier/`dry_run` 状态机收敛。发行验收见该文件，不在此重复。
+
 ## 1. 版本与身份
 
 - Node 与 Python 源码版本字段统一为 **2.5.0**（`package.json`、`package-lock.json`、`pyproject.toml`、`awa_ddd/__init__.py`）。

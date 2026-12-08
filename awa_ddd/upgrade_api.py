@@ -234,7 +234,12 @@ def provider_job_action(project, args, action):
             job.prepare(**preflight)
         return {"job": job.to_receipt(), "requests_sent": 0,
                 "idempotent_reuse": job.idempotent_reuse}
-    if job.terminal:
+    if job.terminal and not (action == "provider.job_reconcile"
+                             and job.state == "remote_state_unknown"):
+        # `remote_state_unknown` is listed as terminal for settlement purposes but the
+        # state machine explicitly allows it to return to results_pending. Returning
+        # early here made that recovery path unreachable through the public facade,
+        # so a timed-out job could never be queried or safely re-dispatched.
         return {"job": job.to_receipt(), "requests_sent": 0, "requests_replayed": 0,
                 "idempotent_reuse": True}
     if action == "provider.job_run":
@@ -297,10 +302,25 @@ def managed_transport_action(project, args, action):
     if "command" in args:
         if action != "transport.preflight":
             raise EngineError("transport_capture", "Shell/PTC commands support preflight only")
-        return outbound_policy.evaluate_command(
+        verdict = outbound_policy.evaluate_command(
             args["command"], scope=project.config.get("scope") or [],
             exclude=project.config.get("exclude") or [],
             allow_mutation=bool(project.config.get("allow_mutation"))).public()
+        # Persist the classification so the engagement can never later claim host
+        # execution coverage it does not have. The command text itself is not stored;
+        # only a digest and the derived flags are, so secrets never enter the ledger.
+        import hashlib
+        from .store import now as _now
+        raw = args["command"] if isinstance(args["command"], str) else repr(args["command"])
+        project.put("run", {
+            "id": project.id("RUN"), "kind": "outbound_classification", "adapter": "host_shell",
+            "action": "probe", "status": "complete", "target_traffic_sent": False,
+            "requests_sent": 0, "command_sha256": hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest(),
+            "decision": verdict["decision"], "write_intent": verdict["write_intent"],
+            "network_intent": verdict["network_intent"], "host_guard": verdict["host_guard"],
+            "coverage_gap": verdict["coverage_gap"], "reasons": verdict["reasons"],
+            "started_at": _now(), "finished_at": _now()}, create_only=True)
+        return verdict
     from .execution.managed_transport import ManagedTransport
     profile = _provider_profile(args)
     request = _transport_request(args)

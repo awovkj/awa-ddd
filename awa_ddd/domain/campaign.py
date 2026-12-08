@@ -57,6 +57,13 @@ def transition(campaign, state, *, reason=None):
     return campaign
 
 
+# A campaign may keep working after a bounded partial delivery. Previously
+# `partial_accepted` set state to `delivered_partial`, which every runner action
+# rejected, so accepting a partial report permanently froze the engagement. Only a
+# `completed` delivery claims exhaustion and must stay terminal.
+RESUMABLE_STATES = {"active", "delivered_partial"}
+
+
 def deliver(campaign, *, reason, accepted_by=None, explanation=None,
             checkpoint_id=None, completion_decision=None, acceptance_id=None):
     """Record a delivery decision. Only ``completed`` grants exhaustion authority."""

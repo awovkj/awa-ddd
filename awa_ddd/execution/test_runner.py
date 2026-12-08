@@ -26,8 +26,12 @@ TERMINAL_PROOF_OUTCOMES = {"supported", "refuted"}
 
 
 def _campaign(project, campaign_id):
+    from ..domain.campaign import RESUMABLE_STATES
     campaign = Repository(project).get("campaign", campaign_id)
-    if campaign.get("state") != "active":
+    # A bounded partial delivery is a reporting decision, not a stop: the campaign
+    # stays testable so a later run can still close open hypotheses. `completed`
+    # remains terminal because it claims exhaustion authority.
+    if campaign.get("state") not in RESUMABLE_STATES:
         fail("v2_campaign_state", "Campaign is not active")
     return campaign
 

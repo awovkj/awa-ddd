@@ -76,7 +76,8 @@ def _campaign_for_entity(repository, entity, requested=None):
         fail("v2_campaign_scope", "Review requires one explicit campaign for every entity",
              expected_campaign_id=campaign_id, actual_campaign_id=actual)
     campaign = repository.get("campaign", campaign_id)
-    if campaign.get("state") != "active":
+    from ..domain.campaign import RESUMABLE_STATES
+    if campaign.get("state") not in RESUMABLE_STATES:
         fail("v2_campaign_state", "Review actions require an active campaign")
     return campaign
 

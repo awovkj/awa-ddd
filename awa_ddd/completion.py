@@ -26,8 +26,11 @@ class CompletionEvaluator:
                      and material_current and source_complete and checkpoint_current
                      and not stopped and not partial_accepted)
         can_claim = ready and finalized is True
+        # `unresolved` is a derived total (ready + review + blocked) at the call
+        # sites, so counting it here would mark ordinary pending work as blocked and
+        # also double-count its own parts. Only genuine blockers count.
         blocked = not material_current or not source_complete or bool(counts.get("blocked", 0)
-            or counts.get("effect_unknown", 0) or counts.get("unresolved", 0))
+            or counts.get("effect_unknown", 0))
         state = ("complete_for_declared_scope" if ready else "partial_accepted" if partial_accepted
                  else "blocked" if blocked else "partial_available")
         reasons = [key for key, value in sorted(counts.items()) if value]

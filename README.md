@@ -1,6 +1,6 @@
 # awa-ddd
 
-本工作区的 2.5.0 **候选版本**是 DeepSeek Harness（dsh）的原生、证据驱动安全评估插件。它将攻击面宇宙、假设、冻结测试配方、durable 执行、证据与多维覆盖存入本地 SQLite。默认 `assessmentModel:v1` 提供 10 组、90 个动作；`assessmentModel:v2` 注册 6 组、含 Campaign/技术包/受控 Provider/环境动作，以“Universe → Hypothesis → TestRecipe → TestRun → Finding/CoverageClaim”驱动下一轮测试。模型沿用 dsh 运行时，不另接模型供应商。
+本工作区的 2.5.1 **候选版本**是 DeepSeek Harness（dsh）的原生、证据驱动安全评估插件。它将攻击面宇宙、假设、冻结测试配方、durable 执行、证据与多维覆盖存入本地 SQLite。默认 `assessmentModel:v1` 提供 10 组、90 个动作；`assessmentModel:v2` 注册 6 组、含 Campaign/技术包/受控 Provider/环境动作，以“Universe → Hypothesis → TestRecipe → TestRun → Finding/CoverageClaim”驱动下一轮测试。模型沿用 dsh 运行时，不另接模型供应商。
 
 2.5.0 按 [优化升级方案](docs/OPTIMIZATION-UPGRADE-20261129.md) 落地技术包、受控 Provider 与证据闭环：版本化 `EngagementDirective`（objective 与用户排除）、`DiscoveryManifest` 九类 facet/七波次/`ReconCompletenessGate`/`discovery_epoch` 与 capture-once、reviewed `TechniquePack`（33 项技术 + Evidence Card + FeatureObservation 路由）、`ProviderJob`/`ManagedTransport` 的预算/范围/远端未知语义、`EnvironmentSession` 四层证据、FindingChain 与 draft/final claim lint。同时修复 severity cap、inconclusive 口径、外部回执归属、交换复核、Campaign active 查询与 cursor CAS、`project.update` 静默 no-op，并新增访问控制三身份 Recipe、`plan.review_batch`、`project.workbench`。**主动 Provider、真实 OpenVPN 与宿主 shell 出站钩子仍未启用**，缺口见 [2.5.0 说明](docs/UPGRADE-20261129-TECHNIQUE-PROVIDER.md#5-仍未闭合的缺口明确保留)。
 
@@ -64,7 +64,7 @@ dsh-purge 的随包核心保留 MIT 许可、版权和逐文件 SHA-256 来源�
 
 ## 使用
 
-以下插件配置和 `awa_*` 工具示例适用于**独立安装 awa-ddd 2.5.0**。dsh-purge 1.8.0 用户直接使用当前靶标的原生评估入口，按 [内置使用流程](docs/INTEGRATION-DSH-PURGE.md#dsh-purge-180-原生使用流程) 操作。独立插件和新版 dsh-purge 各自持有自己的项目数据；旧独立项目、路径设置及 binding 资料不自动成为新版 dsh-purge 的内部上下文。
+以下插件配置和 `awa_*` 工具示例适用于**独立安装 awa-ddd 2.5.1**。dsh-purge 1.8.0 用户直接使用当前靶标的原生评估入口，按 [内置使用流程](docs/INTEGRATION-DSH-PURGE.md#dsh-purge-180-原生使用流程) 操作。独立插件和新版 dsh-purge 各自持有自己的项目数据；旧独立项目、路径设置及 binding 资料不自动成为新版 dsh-purge 的内部上下文。
 
 需要 Node.js 22.19+、Python 3.10+；本地浏览器还需可用 playwright-core 与 Chromium。dsh SDK 作为宿主 peer dependency 提供，插件不携带第二份 SDK。
 

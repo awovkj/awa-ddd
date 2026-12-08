@@ -353,9 +353,9 @@ class CompletedFamilyRecoveryTests(unittest.TestCase):
         with patch.object(engine, "request") as network, self.assertRaises(EngineError) as caught:
             dispatch(fixture.root, "plan.checkpoint", {"project_id": "frontier", "frontier_review": fixture.frontier(evidence)})
         network.assert_not_called()
-        self.assertEqual("deserialization", caught.exception.details["test_family"])
+        self.assertEqual("generic", caught.exception.details["test_family"])
         self.assertEqual("plan.audit", caught.exception.details["next_action"])
-        self.assertIn("deserialization:", str(caught.exception))
+        self.assertIn("generic:", str(caught.exception))
         self.assertEqual([], fixture.project.list("checkpoint"))
 
 

@@ -20,7 +20,7 @@ FAMILY_LABELS = {
     "file_upload": "文件上传", "business_logic": "业务逻辑与状态链", "generic": "待明确的输入假设",
 }
 PROOF_CHANNELS = {
-    "sql_injection": ["sql_metadata", "error_channel"], "xss": ["analyst_runtime"],
+    "sql_injection": ["sql_metadata", "error_channel", "sql_boolean"], "xss": ["analyst_runtime"],
     "business_logic": ["semantic_negative", "state_invariant", "state_transition"],
     "xxe": ["extraction"], "ssrf": ["extraction"], "path_traversal": ["extraction"],
     "command_injection": ["semantic_negative", "analyst_review"], "template_injection": ["semantic_negative", "analyst_review"],
@@ -329,6 +329,8 @@ def _inventory(project, evaluated, *, operations=None, all_obligations=None):
     current_observations = []
     method_observations = []
     parameter_profiles = ObservationProfiles(operations)
+    # Reused by probe detection so evidence bytes are read and verified exactly once.
+    artifacts = {}
     # Capture order is part of the control sequence. A timestamp alone is not
     # unique on Windows, so fall back to durable insertion order instead of a
     # random evidence ID when several observations share the same timestamp.
@@ -338,6 +340,7 @@ def _inventory(project, evaluated, *, operations=None, all_obligations=None):
             method_observations.append(current)
             if evidence.get("kind") == "http":
                 current_observations.append(current)
+                artifacts[current["id"]] = artifact
                 parameter_profiles.observe(current, artifact["request"])
         except (EngineError, OSError, ValueError, TypeError, KeyError):
             continue
@@ -414,6 +417,7 @@ def _inventory(project, evaluated, *, operations=None, all_obligations=None):
     sources = source_inventory(project, operations=operations)
     inventory = {"operations": operations, "obligations": obligations, "gaps": gaps, "decisions": decisions,
             "valid_decisions": valid_decisions, "current_findings": current_findings,
+            "runs": runs,
             "observations": current_observations, "method_observations": method_observations, "unassessed": unassessed,
             "unlinked_analyst": unlinked_analyst, "unrecorded": unrecorded,
             "candidates": unresolved_candidates, "proof_resolved_candidates": proof_resolved_candidates,
@@ -433,6 +437,16 @@ def _inventory(project, evaluated, *, operations=None, all_obligations=None):
     inventory["parameter_coverage_snapshot"] = parameter_snapshot(project, evaluated, inventory=inventory)
     inventory["queue"] = queue_inventory(project, evaluated, inventory)
     annotate_queue(inventory["parameter_coverage_snapshot"], inventory["queue"])
+    # Operations whose no-input exposure review is already archived must not keep
+    # reappearing as an open administrative gap.
+    inventory["no_input_reviewed"] = {
+        row["source_id"] for row in project.list("closure_review")
+        if row.get("kind") == "security_plan_missing" and row.get("status") == "reviewed"}
+    # Cached once per inventory so the checklist and the continuation counter agree
+    # without re-decoding evidence on every projection read.
+    inventory["observation_artifacts"] = artifacts
+    from . import probe_signals
+    inventory["unledgered_probes"] = probe_signals.summarize(project, inventory)
     return inventory
 
 
@@ -451,7 +465,10 @@ def _security(inventory):
             bucket["total"] += 1
             bucket[status] = bucket.get(status, 0) + 1
     matrix = []
-    for family in ("access_control", *TEST_FAMILIES):
+    # TEST_FAMILIES already begins with access_control. Prepending it again produced
+    # a 13-row matrix with a duplicate family, which silently disagreed with the
+    # "exactly 12 categories" frontier contract and with every dict-keyed consumer.
+    for family in TEST_FAMILIES:
         row = {"test_family": family, "label_zh": FAMILY_LABELS[family], **by_family.get(family, _bucket())}
         row["ratio"] = _ratio(row)
         row["status"] = ("not_planned" if not row["total"] else "open" if row["open"] else
@@ -716,6 +733,37 @@ def _checklist(inventory):
             if key in item:
                 row[key] = item[key]
         rows.append(row)
+    # A probe that was actually sent with injection syntax but never became a typed
+    # obligation is a hard gap, not a hint: it means the matrix can report a family
+    # as `not_planned` while live payloads already went out. It is deliberately not
+    # in continuation.REVIEW_LISTS, so prose can never archive it; only declaring the
+    # real consumer/family (or an accepted decision on that exact input) clears it.
+    for probe in inventory.get("unledgered_probes", {}).get("rows", []):
+        for family in probe["unledgered_families"]:
+            rows.append({
+                "id": _review_id("unledgered_probe", "|".join([probe["operation_id"], family,
+                                                               probe["input_location"], probe["input_selector"],
+                                                               str(probe.get("schema_branch"))])),
+                "kind": "unledgered_probe", "status": "open",
+                "label_zh": "已发出的探测没有对应测试义务",
+                "reason_zh": "该精确输入的实际请求带有 " + family + " 的攻击语法并已捕获，但当前没有对应测试义务，"
+                             "矩阵会把这一族显示为未规划。用 surface.declare_consumer 登记真实消费点与测试族，"
+                             "再按 typed 判据评估已保存的请求；响应差异不能直接确认漏洞，此复核也不能用文字归档。",
+                "reason_code": "unledgered_probe", "operation_id": probe["operation_id"],
+                "input_location": probe["input_location"], "input_selector": probe["input_selector"],
+                "schema_branch": probe.get("schema_branch"), "test_family": family,
+                "evidence_ids": [probe["evidence_id"]], "action": "surface.declare_consumer",
+                "suggested_action": "surface.declare_consumer",
+                "administrative_review_allowed": False, "automatic_execution_allowed": False,
+                "help_input": {"name": "surface.declare_consumer"},
+                "input_template": {"operation_id": probe["operation_id"],
+                                   "input_location": probe["input_location"],
+                                   "input_selector": probe["input_selector"],
+                                   "test_families": [family]},
+                "required_experiment_fields": [
+                    "Declare the real consumer for this exact input and include " + family + " in test_families.",
+                    "Evaluate the already-captured evidence with a typed oracle; never replay it to satisfy this row."],
+            })
     extras = (
         ("candidate", inventory["candidates"], "候选线索待复核", "候选登记或关联不能替代真实验证。", "candidate.inspect", "candidate_id"),
         ("unassessed_observation", inventory["unassessed"], "有效观察尚未形成判据", "先检查已有响应和绑定，不要仅为归档重复发送请求。", "evidence.inspect", "evidence_id"),
@@ -776,9 +824,30 @@ def _checklist(inventory):
                          "status": "blocked", "label_zh": "权限测试样本预算不足", "reason_zh": "部分租户、角色或请求绑定上下文未纳入有界计划，不能宣称全部覆盖。",
                          "operation_id": operation["id"], "action": "surface.inspect"})
         if operation["id"] not in security_operations:
-            rows.append({"id": _review_id("security_plan_missing", operation["id"]), "kind": "security_plan_missing",
-                         "status": "open", "label_zh": "操作没有明确安全测试义务", "reason_zh": "正常基线不能替代权限、具体输入假设或业务安全检查。",
-                         "operation_id": operation["id"], "action": "surface.inspect"})
+            row = {"id": _review_id("security_plan_missing", operation["id"]), "kind": "security_plan_missing",
+                   "status": "open", "label_zh": "操作没有明确安全测试义务", "reason_zh": "正常基线不能替代权限、具体输入假设或业务安全检查。",
+                   "operation_id": operation["id"], "action": "surface.inspect"}
+            if not operation.get("inputs"):
+                # A public operation with no input has no injectable surface, so no
+                # family obligation can exist for it. The gap must stay (a baseline is
+                # not security completion), but it used to be unreviewable, which made
+                # strict completion unreachable for a legitimate static endpoint.
+                row.update(
+                    status="review", suggested_action="plan.review",
+                    label_zh="无输入操作缺少可复核的暴露面结论",
+                    reason_zh="该操作没有真实输入，无法建立注入类义务；应基于已保存的只读响应复核其暴露面"
+                              "（例如敏感字段、调试信息、错误细节、缓存与安全响应头），并用 finding.record 以 "
+                              "hardening/operational_issue 类登记结论。此复核不创建漏洞，也不放宽任何注入族。",
+                    action="plan.review", help_input={"name": "plan.review"},
+                    administrative_review_allowed=True,
+                    input_template={"checklist_id": _review_id("security_plan_missing", operation["id"]),
+                                    "status": "reviewed"},
+                    required_experiment_fields=[
+                        "Inspect the saved read-only response; do not replay or infer an injectable input.",
+                        "Record any exposure as a hardening/operational_issue finding with its own evidence."])
+                if operation["id"] in inventory.get("no_input_reviewed", set()):
+                    continue
+            rows.append(row)
     for kind, items, label, action in (("unvisited_page", inventory["page_coverage"]["unvisited"], "登记页面尚未完成访问", "page.mark"),
                                       ("untriggered_function", inventory["page_coverage"]["untriggered"], "登记功能尚未完成触发", "page.mark")):
         for item in items:
@@ -835,7 +904,7 @@ def _checklist(inventory):
     return sorted(rows, key=lambda row: (row["kind"] == "obligation", row["kind"], row["id"]))
 
 
-def _blindspots(inventory, matrix):
+def _blindspots(inventory, matrix, project=None):
     operations = list(inventory["operations"].values())
     unknown = [operation["id"] for operation in operations if any(
         str(entry.get("consumer", "unknown")).strip().lower() in {"unknown", "other", ""}
@@ -875,6 +944,27 @@ def _blindspots(inventory, matrix):
         limited_families.intersection(entry.get("test_families", [])) for entry in operation.get("inputs", []))]
     if limited:
         add("missing_positive_machine_adapter", "部分类别没有通用正向机器确认适配器", "命令、模板、反序列化和上传类别目前只能在明确假设下有限否定，或由人工复核实际证据；不能靠响应差异或文本描述宣称已执行。", limited, "action.help")
+    from . import probe_signals
+    probes = probe_signals.summarize(project, inventory) if project is not None else {"by_family": []}
+    # A host shell classified through transport.preflight is explicitly *not*
+    # intercepted. Keep one standing coverage gap so a report can never claim host
+    # execution coverage that the runtime cannot enforce.
+    host_shell = [row for row in inventory.get("runs", [])
+                  if row.get("kind") == "outbound_classification" and row.get("host_guard") != "installed"]
+    if host_shell:
+        rows.append({"code": "host_shell_guard_unavailable", "status": "blocked",
+                     "test_family": None, "operation_ids": [], "input_total": 0,
+                     "tested_input_total": 0, "reason_zh":
+                     "宿主 shell 出网只做了静态分类，DSH 未提供稳定的进程执行拦截钩子；"
+                     "通过 pwsh/curl 直接发出的请求不共享 scope、预算或 dispatch 回执，"
+                     "其结果只能作为来源线索，不能构成 typed proof。",
+                     "classification_total": len(host_shell),
+                     "next_action": "plan.audit"})
+    for bucket in probes["by_family"]:
+        add("unledgered_probe", "已发出的探测没有对应测试义务",
+            bucket["test_family"] + " 的实际攻击语法请求已捕获，但该操作没有当前测试义务，矩阵会把这一族显示为未规划。"
+            "先用 surface.declare_consumer 登记真实消费点与测试族，再按 typed 判据评估已保存的请求；不得据响应差异直接确认漏洞。",
+            bucket["operations"], "surface.declare_consumer")
     return rows
 
 
@@ -909,7 +999,7 @@ def _audit_strong(project, args):
                    "assessed": {"operations": len(assessed_operations), "valid_decisions": len(inventory["valid_decisions"]),
                                 "current_findings": len(inventory["current_findings"])},
                    "security": {"operations_complete": security["operations_complete"], "evaluated_obligations": security["evaluated"]}},
-        "category_matrix": matrix, "technical_blindspots": _blindspots(inventory, matrix),
+        "category_matrix": matrix, "technical_blindspots": _blindspots(inventory, matrix, project),
         "parameter_coverage": parameter_page(inventory["parameter_coverage_snapshot"],
             {"parameter_limit": min(limit, 3), **args}),
         "checklist": checklist[offset:offset + limit], "checklist_total": len(checklist), "offset": offset, "limit": limit,

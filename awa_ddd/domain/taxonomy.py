@@ -44,6 +44,16 @@ FAMILY_LABELS = {
     "generic": "Unclassified input hypothesis",
 }
 
+# Chinese labels live beside the canonical ones. A second private copy in the V1
+# read model previously drifted (e.g. "跨站脚本" vs the taxonomy label), so every
+# consumer must import from here instead of re-declaring the mapping.
+FAMILY_LABELS_ZH = {
+    "access_control": "身份、角色与资源权限", "sql_injection": "SQL 注入", "xss": "跨站脚本",
+    "ssrf": "服务端请求伪造", "xxe": "XML 外部实体", "path_traversal": "路径穿越与文件读取",
+    "command_injection": "命令注入", "template_injection": "模板注入", "deserialization": "不安全反序列化",
+    "file_upload": "文件上传", "business_logic": "业务逻辑与状态链", "generic": "待明确的输入假设",
+}
+
 # The channel describes what evidence can accept the family.  It never claims
 # that a particular request or payload is sufficient.
 PROOF_CHANNELS = {

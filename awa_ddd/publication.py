@@ -1143,6 +1143,7 @@ def _schemas():
         "review_proof_receipt_id": _handle("review_proof_receipt"),
         "status": _enum("confirmed"), "mode": _enum("machine", "analyst"), "origin": _enum("independent", "hint_guided", "imported"),
         "severity": _enum("critical", "high", "medium", "low", "info"),
+        "finding_class": _enum("vulnerability", "hardening", "operational_issue", "observation"),
         "confirmed_scope": _enum("sql_behaviour", "database_metadata", "browser_execution",
                                  "bounded_side_effect", "unexpected_expression_evaluation",
                                  "unsafe_type_instantiation", "upload_path_escape"),
@@ -2504,7 +2505,7 @@ def publish_report_summary(project, summary, *, extra_secrets=(), files=None):
               "manual_only": _Rule("true"), "executed_by_report": _Rule("false"), "steps": _Many(step), "sqlmap": sqlmap,
               "evidence_ids": _Many(_handle("evidence")),
               "oracle_type": _enum("baseline", "authorization", "semantic_negative", "state_invariant", "state_transition",
-                                   "extraction", "error_channel", "sql_metadata", "analyst_review", "analyst_runtime",
+                                   "extraction", "error_channel", "sql_metadata", "sql_boolean", "analyst_review", "analyst_runtime",
                                    "reviewed_detection")}
     details = summary.get("reproduction") if isinstance(summary, dict) else None
     reproduction = {identity: detail for identity in details or {} if context.bound_handle("finding", identity)}

@@ -25,7 +25,7 @@ class FrontierCategoryTests(unittest.TestCase):
         self.operation = engine.register_operation(self.project, {
             "url": self.base + "/deserialize", "method": "GET", "auth": "public",
             "inputs": [{"name": "payload", "location": "query", "consumer": "deserialize",
-                        "test_families": ["deserialization"]}]})
+                        "test_families": ["generic"]}]})
         engine.build_plan(self.project)
 
     def capture(self, value="normal", count=1):
@@ -47,7 +47,7 @@ class FrontierCategoryTests(unittest.TestCase):
                                 "oracle": {"type": "baseline", "selector": "/count", "expected": 1}})
         evaluate(self.project, {"obligation_id": items["input_test"]["id"],
                                 "evidence_ids": [item["id"] for item in controls],
-                                "oracle": {"type": "semantic_negative", "test_family": "deserialization",
+                                "oracle": {"type": "semantic_negative", "test_family": "generic",
                                            "selector": "/count", "baseline_expected": 1, "control_expected": 2}})
         self.variant_evidence = controls[1]
         return controls
@@ -57,7 +57,7 @@ class FrontierCategoryTests(unittest.TestCase):
         return {"discovery": {"status": "reviewed", "reason": "Reviewed the finite isolated API scope.", **refs},
                 "pages": {"status": "api_only", "reason": "The fixture has no registered browser pages.", **refs},
                 "categories": [{"test_family": family,
-                                "status": status if family == "deserialization" else "not_applicable",
+                                "status": status if family == "generic" else "not_applicable",
                                 "reason": "Reviewed the declared fixture hypothesis and its current controls.", **refs}
                                for family in continuation.ALL_FAMILIES]}
 
@@ -75,7 +75,7 @@ class FrontierCategoryTests(unittest.TestCase):
         self.assertEqual(2, saved["continuation"]["frontier_rounds"])
         self.assertTrue(saved["continuation"]["can_finalize"])
         row = next(item for item in saved["checkpoint"]["frontier_review"]["categories"]
-                   if item["test_family"] == "deserialization")
+                   if item["test_family"] == "generic")
         self.assertEqual("completed", row["status"])
         stopped = continuation.finalize(self.project, {"checkpoint_id": saved["checkpoint"]["id"],
             "reason": "completed", "reviewer": "fixture-reviewer",
@@ -90,7 +90,9 @@ class FrontierCategoryTests(unittest.TestCase):
         self.assertEqual([], self.project.list("checkpoint"))
         self.close_family()
         frontier = self.frontier(evidence)
-        next(row for row in frontier["categories"] if row["test_family"] == "generic")["status"] = "completed"
+        # `access_control` has no obligation in this fixture, so a `completed`
+        # declaration for it is still a text-only claim.
+        next(row for row in frontier["categories"] if row["test_family"] == "access_control")["status"] = "completed"
         with self.assertRaises(EngineError) as caught:
             continuation.checkpoint(self.project, {"frontier_review": frontier})
         self.assertEqual("frontier_categories", caught.exception.code)
@@ -101,12 +103,14 @@ class FrontierCategoryTests(unittest.TestCase):
             "inputs": [{"name": "q", "location": "query"}]})
         engine.build_plan(self.project)
         frontier = self.frontier(evidence, "planned")
-        next(row for row in frontier["categories"] if row["test_family"] == "generic")["status"] = "planned"
+        # `access_control` has no obligation and no declared consumer here, so its
+        # `planned` declaration must fail on that family, not on the closed one.
+        next(row for row in frontier["categories"] if row["test_family"] == "access_control")["status"] = "planned"
         with self.assertRaises(EngineError) as caught:
             dispatch(self.root, "plan.checkpoint", {"project_id": "frontier", "frontier_review": frontier})
         self.assertEqual("frontier_categories", caught.exception.code)
-        self.assertIn("generic:", str(caught.exception))
-        self.assertEqual("generic", caught.exception.details["test_family"])
+        self.assertIn("access_control:", str(caught.exception))
+        self.assertEqual("access_control", caught.exception.details["test_family"])
         self.assertEqual("plan.audit", caught.exception.details["next_action"])
 
     def test_stale_attack_material_reopens_a_completed_family(self):

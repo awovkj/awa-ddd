@@ -291,7 +291,7 @@ def _query_scope_binding_possible(config, url):
     return False
 
 
-def _work_item(project, gap, operations, live, observations, foreign_actors=(), parameter=None, *, resources=None, config=None):
+def _work_item(project, gap, operations, live, observations, foreign_actors=(), parameter=None, *, resources=None, config=None, capabilities_view=None):
     operation = operations[gap["operation_id"]]
     config = project.config if config is None else config
     kind = gap["obligation_kind"]
@@ -428,9 +428,41 @@ def _work_item(project, gap, operations, live, observations, foreign_actors=(), 
                 tools.append("tool.sqlmap")
                 row["tool_prerequisites_zh"] = "POST 工具会重复写请求，必须填写实际 JSON/form 标量输入和匹配的可丢弃资源；仅提示不代表预检通过。"
             row["recommended_tools"] = tools
-            row["proof_channels"] = ["sql_metadata", "error_channel"]
+            row["proof_channels"] = ["sql_metadata", "error_channel", "sql_boolean"]
             if operation["method"] not in {"GET", "HEAD", "OPTIONS"}:
                 row["proof_channels"].append("analyst_write_side_business_proof")
+        # Capability-driven external tool guidance. Previously `recommended_tools`
+        # existed only for SQL consumer inputs, so a whole engagement could run with
+        # zero external-tool calls while every local path looked "ready". This block
+        # never asserts a vulnerability and never executes anything: it only names the
+        # adapter whose real probe state would let this exact obligation be tested.
+        from .execution import capabilities
+        snapshot = capabilities_view if capabilities_view is not None else _capability_snapshot(project)
+        probes, blocked_tools = [], []
+        public_get = operation.get("protocol") == "http" and operation["method"] == "GET"
+        for provider, action, applies in (
+                ("sqlmap", "tool.sqlmap", family == "sql_injection" and public_get),
+                ("yakit", "tool.yakit_replay", public_get),
+                ("tscanplus", "tool.tscanplus_routes", True),
+                ("playwright", "browser.visit", family == "xss")):
+            if not applies:
+                continue
+            state = snapshot.get(provider) or {}
+            if state.get("ready"):
+                continue
+            reason = "probe_required" if not state.get("installed") else "configuration_incomplete"
+            probes.append({"adapter": provider, "action": "tool.probe", "reason": reason,
+                           "unavailable_reasons": state.get("unavailable_reasons", []),
+                           "note_zh": "该适配器尚未通过真实探测，相关判据不能靠本地推断替代。"})
+            blocked_tools.append({"tool": action, "provider": provider,
+                                  "blocked_by": list(state.get("unavailable_reasons") or [reason])})
+        if probes:
+            row["external_tool_probes"] = probes
+            row["recommended_probes"] = ["tool.probe"] * len(probes)
+        if blocked_tools:
+            row["blocked_external_tools"] = blocked_tools
+        row["capability_note_zh"] = ("外部适配器是否可用由真实 probe 结果决定，不由声明决定；"
+                                     "未探测的适配器只能作为候选，不能当作已排除或已覆盖。")
         candidates = parameter.get("control_candidate_evidence_ids", []) if parameter is not None else []
         if candidates and operation["auth"] != "unknown":
             row.update(queue_status="review", suggested_action="evidence.inspect", help_input={"name": "evidence.inspect"},
@@ -698,6 +730,19 @@ def _fair_work_items(rows):
     return [balanced[index] for index in opening] + [row for index, row in enumerate(balanced) if index not in selected]
 
 
+def _capability_snapshot(project, runs=None):
+    """One provider readiness view per queue build.
+
+    `capabilities.snapshot` lists run records; calling it per work item made the
+    inventory read every run table once per obligation.
+    """
+    from .execution import capabilities
+    try:
+        return {row["provider"]: row for row in capabilities.snapshot(project, runs=runs)["providers"]}
+    except (EngineError, OSError, ValueError, TypeError, KeyError):
+        return {}
+
+
 def queue_inventory(project, evaluated, inventory=None):
     """Build readiness without evaluating again or claiming a network request."""
     operations = inventory["operations"] if inventory is not None else {item["id"]: item for item in project.list("operation")}
@@ -718,6 +763,7 @@ def queue_inventory(project, evaluated, inventory=None):
     by_obligation = {identity: parameter for parameter in parameters["items"] for identity in parameter["obligation_ids"]}
     from .browser_policy import Context, for_work_item
     browser_context = Context(project)
+    capability_view = _capability_snapshot(project, inventory.get("runs") if inventory is not None else None)
     sessions_by_operation, renewable_by_operation, rows = {}, {}, []
     for gap in evaluated["gaps"]:
         operation_id = gap["operation_id"]
@@ -725,7 +771,8 @@ def queue_inventory(project, evaluated, inventory=None):
             sessions_by_operation[operation_id] = _operation_sessions(project, operations[operation_id], live)
         compatible, foreign = sessions_by_operation[operation_id]
         row = _work_item(project, gap, operations, compatible, observations, foreign, by_obligation.get(gap["id"]),
-                         resources=resources_by_operation.get(operation_id, []), config=config)
+                         resources=resources_by_operation.get(operation_id, []), config=config,
+                         capabilities_view=capability_view)
         if renewable and row["missing_prerequisites"]:
             if operation_id not in renewable_by_operation:
                 renewable_by_operation[operation_id] = _operation_sessions(project, operations[operation_id], renewable)[0]

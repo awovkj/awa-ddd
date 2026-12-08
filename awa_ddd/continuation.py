@@ -20,9 +20,12 @@ STOP_POLICY_VERSION = 1
 REVIEW_LISTS = {"unassessed_observation": "unassessed", "failed_partial_tool": "partial_tools",
                "unreconciled_run": "pending_runs", "orphan_browser_visit": "orphan_visits",
                "unlinked_analyst_finding": "unlinked_analyst"}
+# A no-input operation has no inventory collection of its own; its exposure review is
+# resolved from the operation record and archived like other administrative receipts.
+DIRECT_REVIEW_KINDS = {"security_plan_missing"}
 SOURCE_KINDS = {"unassessed_observation": "evidence", "failed_partial_tool": "run",
                 "unreconciled_run": "run", "orphan_browser_visit": "page_visit",
-                "unlinked_analyst_finding": "finding"}
+                "unlinked_analyst_finding": "finding", "security_plan_missing": "operation"}
 STATE_KINDS = ("operation", "actor", "session", "resource", "obligation", "evidence", "decision", "finding",
                "candidate", "page", "page_visit", "run", "closure_review", "discovery_source", "discovery_snapshot",
                "discovery_item", "discovery_ingest")
@@ -266,7 +269,13 @@ def _review_prerequisites(project, kind, item, observations):
 def _review_archive_allowed(project, kind, item, review, prerequisites):
     from . import engine
 
-    if prerequisites or kind == "unlinked_analyst_finding" \
+    # An unlinked analyst finding may be archived only when it claims no family
+    # vulnerability closure. Family vulnerabilities must be bound to a typed proof
+    # instead; hardening/operational findings carry their own reviewed evidence and
+    # used to be archivable by no path at all, which deadlocked completion.
+    if kind == "unlinked_analyst_finding" and item.get("finding_class", "vulnerability") == "vulnerability":
+        return False
+    if prerequisites \
             or kind == "orphan_browser_visit" and item.get("adopt_ready") \
             or kind == "unreconciled_run" and item.get("status") not in {"interrupted", "failed"}:
         return False
@@ -316,8 +325,8 @@ def apply_reviews(project, inventory):
             if review and _review_valid(project, review, item):
                 remote_incomplete = kind in {"failed_partial_tool", "unreconciled_run"} \
                     and item.get("adapter") == "tscanplus" and _tscanplus_incomplete(item)
-                if review["status"] == "reviewed" and kind != "unlinked_analyst_finding" \
-                        and not remote_incomplete and _review_archive_allowed(project, kind, item, review, prerequisites):
+                if review["status"] == "reviewed" and not remote_incomplete \
+                        and _review_archive_allowed(project, kind, item, review, prerequisites):
                     inventory["reviewed_admin"].append(review)
                     continue
                 if review["status"] == "blocked":
@@ -355,6 +364,48 @@ def _references(project, declaration, *, required=False, cache=None):
     return _digest("FP", references)
 
 
+def _family_proof_channels(family):
+    """The oracle types that can actually exercise this family's mechanism.
+
+    `generic` and `semantic_negative` are deliberately absent: they are legitimate
+    bounded experiments, but they never establish a concrete family mechanism.
+    """
+    return {
+        "sql_injection": {"sql_metadata", "error_channel", "sql_boolean"},
+        "xss": {"analyst_runtime"},
+        "access_control": {"authorization", "state_transition"},
+        "business_logic": {"semantic_negative", "state_invariant", "state_transition"},
+        "xxe": {"extraction", "semantic_negative"},
+        "ssrf": {"extraction", "semantic_negative"},
+        "path_traversal": {"extraction", "semantic_negative"},
+        "command_injection": {"reviewed_detection"},
+        "template_injection": {"reviewed_detection"},
+        "deserialization": {"reviewed_detection"},
+        "file_upload": {"reviewed_detection"},
+    }.get(family, set())
+
+
+def _require_family_channel(family, items, inventory, incomplete):
+    channels = _family_proof_channels(family)
+    if not channels:
+        return
+    accepted = set()
+    for item in items:
+        decision = inventory["decisions"].get(item.get("decision_id")) or {}
+        oracle = decision.get("oracle") or {}
+        kind = oracle.get("type")
+        if kind:
+            accepted.add(kind)
+        # A reviewed family mechanism carries its own receipt rather than an oracle.
+        if decision.get("mode") == "analyst" and decision.get("outcome") == "confirmed" \
+                and decision.get("review_proof_receipt_id"):
+            accepted.add("reviewed_detection")
+    if not accepted & channels:
+        raise incomplete("completed requires at least one mechanism-level proof channel ("
+                         + ", ".join(sorted(channels)) + "); a generic or semantic-negative observable "
+                         "on another family does not establish this mechanism")
+
+
 def _completed_family(project, family, inventory, cache):
     from .completeness import _status, obligation_family
 
@@ -367,6 +418,12 @@ def _completed_family(project, family, inventory, cache):
              and obligation_family(item, inventory["operations"].get(item["operation_id"], {})) == family]
     if not items or any(_status(item, inventory["gaps"]) != "evaluated" for item in items):
         raise incomplete("completed requires nonempty, currently evaluated security obligations; inspect plan.audit")
+    # An `evaluated` obligation only proves that *a* typed oracle ran. A generic
+    # `semantic_negative` on an arbitrary business observable is not a family
+    # mechanism proof: it can show "this value changed" but never that
+    # deserialization, command injection or template evaluation was exercised. Without
+    # this check a single /count differential could mark a whole family completed.
+    _require_family_channel(family, items, inventory, incomplete)
     if any(row.get("test_family") == family for key in ("scope_reductions", "consumer_requirements")
            for row in inventory.get(key, [])):
         raise incomplete("completed cannot hide a scope-reduction or untraced-consumer review")
@@ -771,10 +828,16 @@ def _state(project, evaluated, inventory, completion):
     frontier = [row for row in candidates if isinstance(row["frontier_review"], dict)
                 and row["frontier_review"].get("complete") is True
                 and _valid_frontier(project, row, inventory, cache)]
-    unresolved = len(queue) + len(extras)
+    # A sent-but-unledgered probe is real unresolved work. It has no queue row
+    # (no obligation exists yet), so it must be counted explicitly or a target with
+    # live SQL payloads could still be finalized as "not planned".
+    probes = inventory.get("unledgered_probes") or {}
+    probe_total = sum(len(row["unledgered_families"]) for row in probes.get("rows", []))
+    unresolved = len(queue) + len(extras) + probe_total
     return {"snapshot_id": snapshot, "progress_id": progress, "semantic_progress_id": semantic_progress,
             "ready_total": ready, "review_total": review,
             "blocked_total": blocked, "actionable_total": ready + review, "unresolved_total": unresolved,
+            "unledgered_probe_total": probe_total,
             "applicability_review_total": len(inventory.get("applicability_reviews", [])),
             "scope_reduction_review_total": len(inventory.get("scope_reductions", [])) + len(inventory.get("consumer_requirements", [])),
             "no_progress_rounds": no_progress, "checkpoint_id": checkpoints[-1]["id"] if checkpoints else None,
@@ -880,6 +943,8 @@ def control(project, evaluated=None, *, inventory=None, security=None, completio
             "legacy_finalization_ignored": latest_stop is not None and finalization is None,
             "applicability_review_total": state.get("applicability_review_total", 0),
             "scope_reduction_review_total": state.get("scope_reduction_review_total", 0),
+            # `unledgered_probe_total` is absent from older persisted state shapes.
+            "unledgered_probe_total": state.get("unledgered_probe_total", 0),
             "state": status, "reason_code": reason, "next_action": next_action,
             **{key: state[key] for key in ("snapshot_id", "progress_id", "semantic_progress_id", "checkpoint_id", "ready_total", "review_total",
                 "blocked_total", "actionable_total", "unresolved_total", "no_progress_rounds", "frontier_rounds",
@@ -1142,9 +1207,32 @@ def review(project, args):
                           if item["checklist_id"] == identity), None)
             if prior:
                 row = {"kind": prior["kind"], "source_id": prior["source_id"]}
-        if not row or row["kind"] not in REVIEW_LISTS:
+        if not row or row["kind"] not in REVIEW_LISTS and row["kind"] not in DIRECT_REVIEW_KINDS:
             raise EngineError("closure_review", "Only administrative checklist items may be reviewed; use typed assessment/candidate/page actions for substantive work")
         kind = row["kind"]
+        if kind in DIRECT_REVIEW_KINDS:
+            # No-input exposure review: the source is the operation itself, and the
+            # review must cite the saved read-only observation it examined.
+            source_id = row.get("operation_id") or row.get("source_id")
+            item = project.get("operation", source_id)
+            if status == "reviewed" and not support_ids:
+                raise EngineError("finding_evidence_required",
+                                  "Review a no-input exposure conclusion with the saved observation IDs it examined")
+            for evidence_id in support_ids:
+                evidence = project.get("evidence", evidence_id)
+                if evidence.get("operation_id") != item["id"]:
+                    raise EngineError("evidence_binding", "Exposure review evidence must belong to this operation")
+            record = {"id": project.id("CR"), "checklist_id": identity, "kind": kind, "source_id": source_id,
+                      "source_signature": _source_signature(project, kind, item),
+                      "support_signature": _digest("SP", [_evidence_reference(project, value) for value in support_ids]),
+                      "status": status, "reviewer": reviewer, "reason": reason, "evidence_ids": support_ids,
+                      "readback_bindings": [], "created_at": now()}
+            project.put("closure_review", record, create_only=True)
+            project.event("plan.review", {"review_id": record["id"], "checklist_id": identity, "status": status})
+            updated = engine.evaluate_coverage(project)
+            return _public(project, {"review": record, "continuation": updated["continuation"],
+                "completion": updated["completion"], "requests_sent": 0,
+                "security_obligations_closed": 0, "idempotent": False, "events_written": 1})
         field = {"unassessed_observation": "evidence_id", "failed_partial_tool": "run_id",
                  "unreconciled_run": "run_id", "orphan_browser_visit": "page_visit_id", "unlinked_analyst_finding": "finding_id"}[kind]
         source_id = row.get(field, row.get("source_id"))
@@ -1152,7 +1240,12 @@ def review(project, args):
         if kind == "unreconciled_run" and item.get("status") not in {"interrupted", "failed"}:
             raise EngineError("run_active", "A running run cannot be reconciled away; recover a genuinely stale run and inspect its effects first")
         if kind == "unlinked_analyst_finding" and status == "reviewed":
-            raise EngineError("analyst_obligation", "Analyst text cannot close a security obligation; bind a supported proof or leave this limitation blocked")
+            if item.get("finding_class", "vulnerability") == "vulnerability":
+                raise EngineError("analyst_obligation", "Analyst text cannot close a security obligation; bind a supported proof or leave this limitation blocked")
+            # Hardening/observation items claim no security-test closure. They close on
+            # their own reviewed evidence and never enter the family denominator.
+            if not support_ids:
+                raise EngineError("finding_evidence_required", "Review a hardening/observation finding with its actual evidence IDs")
         if kind in {"failed_partial_tool", "unreconciled_run"} and item.get("adapter") == "tscanplus" and status == "reviewed" \
                 and completeness._tscanplus_incomplete(item):
             raise EngineError("remote_execution_unverified", "Caller text cannot verify remote cancellation or missing scanner results; retain blocked with explicit limits, never replay or clear the shared server")

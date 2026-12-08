@@ -205,8 +205,10 @@ class Repository:
                 or (limit is not None and (type(limit) is not int or limit < 0)):
             fail("pagination", "offset and limit must be nonnegative integers")
         # An explicit unbounded request is reserved for internal projection
-        # builders. Public and campaign-scoped reads use SQL count/page so only
-        # the current page is JSON-decoded.
+        # builders (coverage, continuation and checkpoint assembly all need the full
+        # set). Campaign-scoped public reads pass an explicit limit and already use
+        # SQL count/page. Pushing an index filter into the unbounded path changed the
+        # row set for projection builders, so it is deliberately left as-is.
         if limit is None:
             records = self.project.list(entity_kind)
             if where:

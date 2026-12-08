@@ -104,7 +104,7 @@ def _oracle_options(item, family):
                         "evidence_order": list(contract["evidence_order"]),
                         "required_fields": list(dict.fromkeys(required)),
                         "conditional_fields": list(contract.get("conditional", [])),
-                        "can_confirm": name in {"authorization", "extraction", "sql_metadata", "error_channel", "state_invariant", "state_transition"},
+                        "can_confirm": name in {"authorization", "extraction", "sql_metadata", "error_channel", "sql_boolean", "state_invariant", "state_transition"},
                         "help_input": {"name": "assessment.evaluate"}})
     return options
 

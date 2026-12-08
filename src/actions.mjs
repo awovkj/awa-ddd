@@ -20,7 +20,8 @@ export const ACTION_GROUPS = Object.freeze(Object.fromEntries(Object.entries({
 /** AWA-DDD 2.0 surface, registered instead of the legacy groups when assessmentModel=v2. */
 export const V2_ACTION_GROUPS = Object.freeze(Object.fromEntries(Object.entries({
   awa_campaign: ['campaign.start', 'campaign.status', 'campaign.next', 'campaign.checkpoint', 'campaign.review_frontier', 'campaign.finish', 'campaign.migrate', 'campaign.rollback'],
-  awa_recon: ['recon.snapshot', 'recon.import', 'recon.routes', 'recon.hypotheses', 'recon.capabilities', 'recon.manifest', 'recon.techniques'],
+  awa_recon: ['recon.snapshot', 'recon.import', 'recon.routes', 'recon.hypotheses', 'recon.capabilities', 'recon.manifest', 'recon.techniques',
+    'surface.register', 'surface.batch', 'surface.declare_consumer', 'surface.list', 'surface.inspect'],
   awa_test: ['test.run', 'test.run_browser', 'test.run_scenario', 'test.run_external',
     'test.record_external', 'test.inspect', 'test.fixture_create', 'test.fixture_verify', 'test.fixture_lease',
     'test.fixture_inspect', 'test.fixture_readback', 'test.fixture_cleanup',

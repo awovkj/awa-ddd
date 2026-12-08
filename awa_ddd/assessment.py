@@ -1118,6 +1118,23 @@ def validate_confirmation(project, decision, category=None):
     item = project.get("obligation", decision["obligation_id"]) if decision.get("obligation_id") else None
     operation = project.get("operation", item["operation_id"]) if item else None
     proof = decision.get("proof") or {}
+    if (decision.get("oracle") or {}).get("type") == "sql_boolean":
+        # Read-side boolean differentials carry no recovered metadata. Re-run the
+        # stored oracle against its own observations instead of the metadata check.
+        if not item:
+            raise EngineError("sql_metadata_required", "A boolean SQL decision must stay bound to its obligation")
+        observations = _observations(project, decision["evidence_ids"], item)
+        outcome, _ = _json_oracle_result(project, item, operation, observations, decision.get("oracle") or {})
+        if outcome != "confirmed":
+            raise EngineError("sql_metadata_proof", "The stored boolean SQL decision no longer satisfies its own controls")
+        expected = {"channel": "boolean_differential", "oracle": "sql_boolean",
+                    "selector": decision["oracle"].get("selector"),
+                    "baseline_expected": decision["oracle"].get("baseline_expected"),
+                    "control_expected": decision["oracle"].get("control_expected"),
+                    "metadata_recovered": False}
+        if not json_equal(proof, expected):
+            raise EngineError("sql_metadata_proof", "Stored boolean SQL proof differs from its oracle")
+        return
     required = is_sql_category(category) or bool(item and _sql_input(item, operation)) \
                or proof.get("channel") == "behavioural_diff"
     if not required:
@@ -1251,8 +1268,18 @@ def evaluate(project,args):
     observations=[] if kind == "state_transition" else _observations(project,ids,item)
     outcome,reason="inconclusive","Experiment did not establish the requested invariant"
     proof = None
-    if kind in {"baseline", "semantic_negative", "state_invariant"}:
+    if kind in {"baseline", "sql_boolean", "semantic_negative", "state_invariant"}:
         outcome, reason = _json_oracle_result(project, item, operation, observations, oracle)
+        if kind == "sql_boolean" and outcome == "confirmed":
+            # A boolean differential never recovered database()/current_user(). Stamp
+            # its own channel so finding.record keeps `sql_behaviour` instead of the
+            # metadata-only scope that a missing proof used to produce. This is NOT
+            # the write-side `behavioural_diff` channel, which has its own schema.
+            proof = {"channel": "boolean_differential", "oracle": "sql_boolean",
+                     "selector": oracle.get("selector"),
+                     "baseline_expected": oracle.get("baseline_expected"),
+                     "control_expected": oracle.get("control_expected"),
+                     "metadata_recovered": False}
     elif kind=="state_transition":
         outcome, reason, proof = _state_transition(project, item, operation, ids, oracle)
     elif kind=="authorization":
@@ -1393,6 +1420,19 @@ def record_finding(project,args):
     severity = args.get("severity", "medium")
     if severity not in {"info", "low", "medium", "high", "critical"}:
         raise EngineError("severity", "severity must be one of info | low | medium | high | critical")
+    # A missing CSP, a 500 on a feed or a hardening gap is not a family
+    # vulnerability. Those used to sit in `unlinked_analyst_finding` forever:
+    # `plan.review reviewed` refused them as "analyst text cannot close a security
+    # obligation", and they had no obligation to bind to, so they could never close.
+    finding_class = args.get("finding_class", "vulnerability")
+    if finding_class not in {"vulnerability", "hardening", "operational_issue", "observation"}:
+        raise EngineError("finding_class", "finding_class must be vulnerability | hardening | operational_issue | observation")
+    if finding_class != "vulnerability":
+        if severity not in {"info", "low"}:
+            raise EngineError("finding_severity_cap", "Non-vulnerability classes are capped at info/low")
+        if args.get("obligation_id") is not None or args.get("reviewed_proof") is not None \
+                or args.get("xss_consumption") is not None:
+            raise EngineError("finding_class", "Non-vulnerability classes do not close a typed security obligation")
     limitations = args.get("limitations", [])
     if not isinstance(limitations, list) or any(not isinstance(value, str) for value in limitations):
         raise EngineError("finding_fields", "limitations must be an array of strings")
@@ -1518,6 +1558,7 @@ def record_finding(project,args):
         raise EngineError("finding_mode", "mode must be machine or analyst")
     finding={"id":project.id("F"),"title":args["title"],"category":args["category"],"impact":args["impact"],
              "remediation":args["remediation"],"severity":severity,"decision_id":decision["id"],
+             "finding_class":finding_class,
              "evidence_ids":decision["evidence_ids"],"mode":decision["mode"],"origin":origin,"status":"confirmed",
              "limitations":list(limitations),"created_at":now()}
     if reviewed_receipt:
