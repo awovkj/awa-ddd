@@ -48,15 +48,26 @@ def _matches(rule, url):
 
 
 def validate_config(config):
-    target = normalize_url(config["target"])
+    try:
+        target = normalize_url(config["target"])
+    except EngineError as exc:
+        raise EngineError(exc.code, "Invalid project target URL", {"field": "target"}) from exc
     scope = [target] if config.get("scope") is None else config["scope"]
-    exclude = config.get("exclude") or []
-    if not isinstance(scope, list) or not scope or not isinstance(exclude, list):
-        raise EngineError("scope", "scope must be a nonempty URL array and exclude must be a URL array; an omitted scope defaults to the target URL prefix")
-    for rule in scope + exclude:
-        normalize_url(rule)
+    exclude = config.get("exclude", [])
+    for field, rules in (("scope", scope), ("exclude", exclude)):
+        if not isinstance(rules, list) or (field == "scope" and not rules):
+            raise EngineError("scope", f"{field} requires an array of URL prefixes; scope must be nonempty", {"field": field})
+        for index, rule in enumerate(rules):
+            try:
+                normalize_url(rule)
+            except EngineError as exc:
+                position = f"{field}[{index}]"
+                raise EngineError(exc.code, f"Invalid HTTP(S) URL prefix in {position}", {"field": position}) from exc
     if not any(_matches(rule, target) for rule in scope) or any(_matches(rule, target) for rule in exclude):
         raise EngineError("scope", "Target is outside configured scope")
+    if "assessment_model" in config and config["assessment_model"] not in {"v1", "v2"}:
+        raise EngineError("assessment_model", "assessment_model must be v1 or v2",
+                          {"field": "assessment_model"})
     return {**config, "target": target, "scope": scope, "exclude": exclude}
 
 

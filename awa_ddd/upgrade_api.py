@@ -169,6 +169,8 @@ def workbench(project, args):
     """One read-only server projection for objective/discovery/technique/job state."""
     from . import engine
     from .engagement import completion_denominators
+    from .outbound_policy import host_egress_status
+    from .reporting.external_reports import index_summary
     evaluated = engine.evaluate_coverage(project)
     directive = current_directive(project)
     manifest = _latest_manifest(project)
@@ -176,6 +178,8 @@ def workbench(project, args):
     work_items = [row for row in evaluated.get("gaps", [])]
     return {
         "project_id": project.project_id,
+        "host_egress": host_egress_status(),
+        "external_reports": index_summary(project),
         "objective": directive.get("objective"),
         "directive": directive,
         "discovery": {"manifest_id": manifest.get("id") if manifest else None,

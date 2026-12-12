@@ -15,7 +15,7 @@ SRC_DENIED_ACTIONS = frozenset({
     "test.fixture_create", "test.fixture_lease", "test.fixture_cleanup",
 })
 LEGACY_READ_ONLY_ALLOWED_ACTIONS = frozenset({
-    "action.help", "runtime.probe", "project.list", "project.status",
+    "action.help", "runtime.probe", "project.list", "project.status", "host.status",
     "project.migrate", "project.rollback", "project.projection",
     "surface.sources", "surface.list", "surface.inspect",
     "plan.list", "plan.why", "plan.audit", "scenario.preflight",
@@ -24,7 +24,7 @@ LEGACY_READ_ONLY_ALLOWED_ACTIONS = frozenset({
     "tool.inspect", "tool.artifact", "campaign.status", "campaign.next",
     "recon.snapshot", "recon.routes", "recon.hypotheses", "recon.capabilities",
     "test.inspect", "test.fixture_inspect", "review.evidence", "report.matrix", "report.compare",
-    "report.artifact",
+    "report.artifact", "report.claim_check", "report.external_list",
     "integration.export",
 })
 
@@ -51,8 +51,9 @@ def require_mode(project, args):
 
 def require_action(project, action, args):
     require_mode(project, args)
+    phase_read = action == "assessment.phase_status" and args.get("mode", "status") == "status"
     if project.get_metadata("storage_mode") == "legacy_read_only" \
-            and action not in LEGACY_READ_ONLY_ALLOWED_ACTIONS:
+            and action not in LEGACY_READ_ONLY_ALLOWED_ACTIONS and not phase_read:
         raise EngineError("read_only", "The rolled-back compatibility view is read-only; newer execution facts remain preserved",
                           {"action": action, "requests_sent": 0, "requests_replayed": 0,
                            "next_action": "project.migrate"})

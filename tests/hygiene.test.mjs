@@ -40,7 +40,11 @@ const PRIVATE_FILES = [
   'skills/.cache/public.env.sample',
 ];
 
-const NPM_ONLY_PRIVATE_FILES = ['tests/public.env.template'];
+const NPM_ONLY_PRIVATE_FILES = [
+  'tests/public.env.template',
+  'docs/SESSION-TOOL-ADOPTION-20261211.md',
+  'docs/OPTIMIZATION-UPGRADE-20261211.md',
+];
 
 const PUBLIC_FILES = [
   'examples/.env.example',
@@ -122,7 +126,7 @@ test('npm dry-run excludes private artifacts while retaining public templates an
   const filesPolicy = sourceManifest.files.filter(pattern => typeof pattern === 'string'
     && (pattern.startsWith('!') || (pattern.includes('.env') && /\.(?:example|sample|template)$/.test(pattern))));
   await writeFile(join(fixture, 'package.json'), JSON.stringify({
-    name: 'awa-ddd-hygiene-fixture', version: '1.0.0', files: ['examples', 'skills', 'README.md', ...filesPolicy],
+    name: 'awa-ddd-hygiene-fixture', version: '1.0.0', files: ['examples', 'skills', 'docs/**/*.md', 'README.md', ...filesPolicy],
   }), { encoding: 'utf8', flag: 'wx' });
   await writeFile(join(fixture, '.npmignore'), await readFile(join(ROOT, '.npmignore')), { flag: 'wx' });
   for (const name of [...PRIVATE_FILES, ...NPM_ONLY_PRIVATE_FILES, ...PUBLIC_FILES]) {

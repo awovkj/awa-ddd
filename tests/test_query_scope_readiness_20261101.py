@@ -36,6 +36,31 @@ class QueryScopeReadinessTests(unittest.TestCase):
     def call(self, action, **args):
         return dispatch(self.root, action, {"project_id": "query-scope", **args})
 
+    def test_invalid_exclusions_identify_the_field_and_preserve_existing_policy(self):
+        self.assertEqual("unspecified", self.project.config["exclude_status"])
+        excluded = [self.base + "/restricted"]
+        self.call("project.update", exclude=excluded)
+        for value, field in ((False, "exclude"), ("", "exclude"), ({}, "exclude"), (None, "exclude"),
+                             ([*excluded, "private-rule-canary"], "exclude[1]")):
+            with self.subTest(value=value):
+                with self.assertRaises(EngineError) as update:
+                    self.call("project.update", exclude=value)
+                self.assertIn(field, str(update.exception))
+                self.assertNotIn("private-rule-canary", str(update.exception))
+                with self.assertRaises(EngineError) as create:
+                    self.call("project.create", project_id="invalid", target=self.base, exclude=value)
+                self.assertEqual(field, create.exception.details["field"])
+                self.assertFalse((self.root / "projects/invalid").exists())
+                self.assertEqual(excluded, self.project.config["exclude"])
+        with self.assertRaises(EngineError) as removal:
+            self.call("project.update", exclude=[])
+        self.assertEqual("exclude_removal_forbidden", removal.exception.code)
+        self.assertEqual("supplied", self.project.config["exclude_status"])
+        self.assertEqual(excluded, self.project.config["exclude"])
+        with self.project.transaction():
+            self.project.connection.execute("UPDATE metadata SET value=json_remove(value,'$.exclude_status') WHERE key='config'")
+        self.assertEqual("legacy_unknown", self.project.config["exclude_status"])
+
     def register(self, url, **extra):
         return self.call("surface.register", url=url, method=extra.pop("method", "GET"), auth=extra.pop("auth", "public"),
                          inputs=extra.pop("inputs", [{"name": "tenant", "location": "query", "consumer": "fixture_predicate",

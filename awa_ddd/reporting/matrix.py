@@ -16,6 +16,8 @@ from ..domain.receipt import current_receipts
 from ..domain.repository import Repository
 from ..planning import coverage
 from ..planning import campaign as campaign_planning
+from ..outbound_policy import host_egress_status
+from ..report_privacy import PRIVACY_RULE_VERSION
 from ..store import EngineError, canonical, contained
 from .claim_lint import (
     classify_finding,
@@ -671,6 +673,7 @@ def _render(project, campaign, data):
     engagement = data.get("engagement") or {}
     provider = data.get("provider_terminal") or {}
     chains = data.get("finding_chains") or {}
+    egress = data.get("egress_status") or host_egress_status()
     lines = []
     lines.append("# AWA-DDD 2.0 评估报告（多维度）")
     lines.append("")
@@ -694,6 +697,10 @@ def _render(project, campaign, data):
     lines.append(
         f"- 耗尽权限：`{data['delivery']['exhausted_authority']}`"
         "（partial_accepted 不获得耗尽权限）")
+    lines.append(
+        f"- 宿主出口控制：`{egress.get('host_guard')}`；覆盖缺口："
+        f"`{egress.get('coverage_gap')}`；带外请求数：不可观测"
+        "（`out_of_band_requests=null`）")
     lines.append("")
     lines.append("## 2. 攻击面宇宙")
     lines.append("")
@@ -790,6 +797,9 @@ def _render(project, campaign, data):
     lines.append("- 草稿与最终文件均执行同一快照的 claim lint；FindingChain 节点失效时只保留失效派生状态。")
     lines.append("- 完成、交付和最终报告共用同一个 CompletionDecision、checkpoint 与当前证据。")
     lines.append("- scope/exclude、身份/资源、写授权与 fixture 边界保持原样；本报告不发送目标请求。")
+    lines.append(
+        "- 宿主 shell、WSL 和直接 MCP 出口尚未受控；报告无法观测其带外请求数，"
+        "相关材料不能据此获得受管执行证明。")
     return "\n".join(lines)
 
 
@@ -797,6 +807,7 @@ def _render_executive(project, campaign, data):
     summary = data["finding_summary"]
     completion = data["completion_decision"]
     provider = data.get("provider_terminal") or {}
+    egress = data.get("egress_status") or host_egress_status()
     remaining = {row["kind"]: row["count"] for row in data["delivery"]["remaining"]}
     return "\n".join([
         "# AWA-DDD 2.0 执行摘要", "",
@@ -807,6 +818,8 @@ def _render_executive(project, campaign, data):
         f"- 剩余工作：`{remaining}`；excluded_by_directive=**{data.get('excluded_by_directive_count', 0)}**",
         f"- acknowledged blocker：{len(data.get('acknowledged_blockers') or [])}；Provider partial：**{provider.get('partial', 0)}**；nonzero_exit：{provider.get('nonzero_exit', 0)}",
         f"- CompletionDecision：`{completion.get('id')}`；checkpoint：`{data.get('checkpoint_id')}`",
+        f"- 宿主出口控制：`{egress.get('host_guard')}`；覆盖缺口："
+        f"`{egress.get('coverage_gap')}`；带外请求数不可观测",
         "- 本摘要只投影当前登记范围、当前证明与明确限制；技术矩阵和 Finding 独立复现材料不由此摘要替代。",
     ])
 
@@ -910,6 +923,13 @@ def build_v2_report(project, output_dir=None, *, stage="draft", campaign_id=None
     _report_redaction_selftest(project, text)
     if executive_text is not None:
         _report_redaction_selftest(project, executive_text, check_routes=False)
+    report_bytes = text.encode("utf-8")
+    data["egress_status"] = host_egress_status()
+    data["privacy_check"] = {
+        "ok": True,
+        "status": "passed",
+        "privacy_rule_version": PRIVACY_RULE_VERSION,
+    }
     matrix_text = json.dumps(
         safe_metadata(data),
         ensure_ascii=False,
@@ -917,7 +937,6 @@ def build_v2_report(project, output_dir=None, *, stage="draft", campaign_id=None
         indent=2,
         allow_nan=False,
     )
-    report_bytes = text.encode("utf-8")
     matrix_bytes = matrix_text.encode("utf-8")
     material = {
         "report.md": report_bytes,
@@ -959,6 +978,8 @@ def build_v2_report(project, output_dir=None, *, stage="draft", campaign_id=None
             "dimensions": safe_metadata(data["dimensions"]),
             "finding_summary": safe_metadata(data["finding_summary"]),
             "claim_lint": safe_metadata(data["claim_lint"]),
+            "privacy_check": data["privacy_check"],
+            "egress_status": data["egress_status"],
             "engagement": safe_metadata(data["engagement"]),
             "provider_terminal": safe_metadata(data["provider_terminal"]),
         },

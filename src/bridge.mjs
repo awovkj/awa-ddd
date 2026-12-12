@@ -108,9 +108,12 @@ export function safeErrorDetails(details) {
   }
   for (const key of ['next_action', 'checkpoint_action', 'project_id', 'campaign_id', 'recipe_id',
     'hypothesis_id', 'run_id', 'review_id', 'operation_id', 'action', 'field', 'help_action',
-    'resource_id', 'evidence_id', 'obligation_id', 'decision_id', 'finding_id', 'import_id', 'candidate_id']) {
+    'resource_id', 'evidence_id', 'obligation_id', 'decision_id', 'finding_id', 'import_id', 'candidate_id',
+    ]) {
     if (typeof safe[key] === 'string') add(key, safeErrorText(safe[key], 200));
   }
+  if (typeof safe.phase === 'string' && /^P[0-8]$/.test(safe.phase)) add('phase', safe.phase);
+  if (safe.session_binding_status === 'bound') add('session_binding_status', 'bound');
   const recoveryEnums = {
     test_family: ['access_control', 'sql_injection', 'xss', 'ssrf', 'xxe', 'path_traversal', 'command_injection',
       'template_injection', 'deserialization', 'file_upload', 'business_logic', 'generic'],
@@ -138,6 +141,21 @@ export function safeErrorDetails(details) {
   }
   if (safe.stop_policy === 'exhaustion_only') add('stop_policy', safe.stop_policy);
   if (safe.requests_sent === 0) add('requests_sent', 0);
+  if (Number.isSafeInteger(safe.current_revision) && safe.current_revision >= 1) {
+    add('current_revision', safe.current_revision);
+  }
+  if (Number.isSafeInteger(safe.expected_revision) && safe.expected_revision >= 1) {
+    add('expected_revision', safe.expected_revision);
+  }
+  if (safe.requests_replayed === 0) add('requests_replayed', 0);
+  if (typeof safe.history_persisted === 'boolean') add('history_persisted', safe.history_persisted);
+  if (safe.transitioned === false) add('transitioned', false);
+  if (safe.execution_armed === false) add('execution_armed', false);
+  if (Array.isArray(safe.blockers) && safe.blockers.length <= 64
+    && safe.blockers.every(value => typeof value === 'string'
+      && /^[A-Za-z0-9_-]{1,160}$/.test(value))) {
+    add('blockers', [...safe.blockers]);
+  }
   if (Array.isArray(safe.evidence_ids) && safe.evidence_ids.length <= 25
     && safe.evidence_ids.every(value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(value))) {
     add('evidence_ids', [...safe.evidence_ids]);
@@ -269,7 +287,7 @@ export function resolveConfig(config = {}) {
 }
 
 /** SRC is a persisted project policy; this transport guard cannot downgrade it. */
-export function assessmentArguments(config, action, args) {
+export function assessmentArguments(config, action, args, { hostSessionId } = {}) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) {
     throw new BridgeError('INVALID_ARGUMENTS', 'Action arguments must be a JSON object.');
   }
@@ -283,6 +301,36 @@ export function assessmentArguments(config, action, args) {
     throw new BridgeError('ASSESSMENT_MODE_MISMATCH', 'SRC transport cannot select an assessment project.');
   }
   let result = args;
+  const copy = () => {
+    if (result === args) result = { ...args };
+  };
+  const trustedSession = () => {
+    if (typeof hostSessionId !== 'string' || !hostSessionId || hostSessionId.length > 512
+      || /[\u0000-\u001f\u007f]/.test(hostSessionId)) {
+      throw new BridgeError('INVALID_HOST_SESSION', 'The trusted host session identity is invalid.');
+    }
+    return hostSessionId;
+  };
+  if (Object.hasOwn(result, 'host_session_id')) {
+    copy();
+    delete result.host_session_id;
+  }
+  if (action === 'assessment.bootstrap') {
+    if (hostSessionId === undefined || hostSessionId === null || hostSessionId === '') {
+      throw new BridgeError('HOST_SESSION_REQUIRED',
+        'assessment.bootstrap requires a trusted host session identity.');
+    }
+    copy();
+    result.host_session_id = trustedSession();
+  } else if (action !== 'project.create' && typeof result.project_id === 'string'
+    && hostSessionId !== undefined && hostSessionId !== null && hostSessionId !== '') {
+    copy();
+    result.host_session_id = trustedSession();
+  }
+  if (action === 'action.help' && config.assessmentModel === 'v2' && args.catalog === undefined) {
+    copy();
+    result.catalog = 'v2';
+  }
   if (action === 'project.create') {
     const creationMode = args.assessment_mode ?? mode;
     if (!['assessment', 'src'].includes(creationMode)) throw new BridgeError('INVALID_ARGUMENTS', 'assessment_mode must be assessment or src.');
@@ -293,11 +341,14 @@ export function assessmentArguments(config, action, args) {
       if (args.allow_mutation !== undefined && args.allow_mutation !== false) {
         throw new BridgeError('SRC_MUTATION_FORBIDDEN', 'SRC projects require allow_mutation:false.');
       }
-      result = { ...args, assessment_mode: 'src', allow_mutation: false };
+      copy();
+      result.assessment_mode = 'src';
+      result.allow_mutation = false;
     }
   }
   if (mode === 'src' && (action === 'project.create' || args.project_id !== undefined)) {
-    result = { ...result, required_assessment_mode: 'src' };
+    copy();
+    result.required_assessment_mode = 'src';
   }
   return result;
 }
@@ -399,7 +450,7 @@ const PRIVATE_KEYS = new Set([
   'headers', 'password', 'passwd', 'secret', 'secrets', 'token', 'accesstoken',
   'refreshtoken', 'idtoken', 'authtoken', 'xauthtoken', 'xsessiontoken', 'sessiontoken', 'anonymouscookie',
   'sessioncookie', 'credentials', 'credential', 'clientsecret', 'apitoken',
-  'apikey', 'xapikey', 'jwt', 'privatekey', 'storagestate',
+  'apikey', 'xapikey', 'jwt', 'privatekey', 'storagestate', 'hostsessionid',
   'credentialsignature', 'credentialnonce', 'redactioncontextsha256', 'candidateclosurecontext',
 ]);
 const RAW_KEYS = new Set(['request', 'response', 'body', 'bodypreview', 'bodybase64',
@@ -538,9 +589,12 @@ function applyIpcReceipt(line, { nonce, action, expectedRequestHash }, state) {
  * Spawn only the configured interpreter and fixed module argv. stdin/stdout own
  * the JSON protocol. Cancellation rejects after the owned process has closed.
  */
-export function invokeEngine(config, action, args, { signal, spawnProcess = spawn } = {}) {
+export function invokeEngine(config, action, args, { signal, hostSessionId, spawnProcess = spawn } = {}) {
   const resolved = resolveConfig(config);
-  const validatedRequest = validateRequest(action, assessmentArguments(resolved, action, args));
+  const validatedRequest = validateRequest(
+    action,
+    assessmentArguments(resolved, action, args, { hostSessionId }),
+  );
   const request = JSON.parse(validatedRequest);
   if (signal?.aborted) return Promise.reject(new BridgeError('ABORTED_BEFORE_DISPATCH', 'Assessment action was cancelled before execution.'));
   const wireInput = validatedRequest + '\n';

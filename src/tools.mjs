@@ -15,6 +15,7 @@ const SOURCE_INVENTORY_FIELDS = ['site_wide_discovery_allowed', 'completeness_le
   'source_total', 'snapshot_total'];
 const SOURCE_IMPORT_COUNT_FIELDS = ['created', 'reused', 'conflicts', 'rejected', 'needs_binding',
   'candidate_created', 'candidate_reused'];
+const EXTERNAL_REPORT_FIELDS = ' External Markdown:path|markdown;claim_check may use report_id;stays external_unverified.';
 const SOURCE_ROW_PRIORITY = ['source_id', 'snapshot_id', 'format', 'path', 'base_url', 'sha256', 'normalized_sha256',
   'snapshot_integrity', 'missing_item_total', 'reason_code', 'parser_version', 'source_item_total',
   'pending_import_total', 'historical_pending_total', 'counts', 'snapshot_total', 'next_action'];
@@ -46,6 +47,7 @@ const DETAIL_HINTS = Object.freeze({
   'finding.list': 'Page finding.list with offset/limit to inspect complete redacted finding records.',
   'report.coverage': 'Follow next_offset using report.coverage; report.build exports the complete local snapshot.',
   'report.artifact': 'Follow next_offset with the same artifact handle. Content is a bounded page from an immutable manifest-bound report batch.',
+  'report.external_list': 'Follow next_offset with the same status filter to review all external document receipts.',
   'surface.import': 'Each apply writes only its requested offset/limit page; follow next_input to write the next page. For truncated display, read the same source_id/snapshot_id through surface.sources instead of replaying import.',
   'surface.sources': 'Omit source_id to page sources, or supply source_id/snapshot_id to page that snapshot items. Follow next_offset with the same status.',
   'surface.list': 'Follow next_offset using surface.list, or call surface.inspect with operation_id.',
@@ -76,7 +78,7 @@ const PAGE_FIELDS = Object.freeze({
   'surface.list': ['operations'], 'surface.inspect': ['inputs'], 'surface.recon': ['items'], 'candidate.list': ['candidates'],
   'plan.build': ['obligation_items'], 'plan.list': ['gaps'], 'plan.next': ['work_items'],
   'plan.audit': ['checklist'], 'assessment.prepare': ['items'], 'finding.list': ['findings'], 'report.coverage': ['gaps'],
-  'integration.export': ['candidates'],
+  'integration.export': ['candidates'], 'report.external_list': ['reports'],
 });
 const PAGE_FILTERS = ['operation_id', 'obligation_id', 'finding_id', 'evidence_id', 'evidence_ids', 'source_id', 'snapshot_id', 'handle',
   'run_id', 'name', 'method', 'auth', 'status', 'kind', 'mode', 'section', 'current', 'lifecycle_status', 'include_blocked', 'import_id'];
@@ -654,7 +656,7 @@ export function renderToolResult(args, value) {
 
 export const GROUPS = Object.freeze([{ name: 'awa_project',
     description: 'Create/inspect local evidence assessments;imports stay unverified;credentials stay private.',
-    fields: 'action.help:name. project.create:project_id,target,scope,exclude,assessment_mode:assessment|src,allow_mutation:false;SRC immutable,direct-proof stop. project.list:no project_id. project.status:offset/limit,method_offset/method_limit,method_operation_offset/method_operation_limit for operations inside each method row. project.update:allow_mutation/exclude;mode immutable. project.migrate:mode:dry_run(default)|apply;stable read-only preview,verified private backup,no target traffic. project.rollback:ledger_id;requires verified backup and leaves legacy_read_only with newer facts preserved. project.projection:mode:inspect(default)|rebuild|compare;offline read-model only. project.import_pentest:absolute source_path. integration.import:schema:dsh-purge-awa/v1,offline scoped unverified/idempotent candidates. integration.export:import_id?,offset/limit,redacted proof refs.' },
+    fields: 'Create with project_id,target,scope,exclude and immutable assessment_mode. Derive a narrower scope with inherited exclusions. host.status reports shell visibility. Migration defaults to dry_run. Rollback needs ledger_id. Exchange schema: dsh-purge-awa/v1;imports stay unverified.' },
   { name: 'awa_surface',
     description: 'Discover/register exact operations and inputs offline;declarations never prove runtime behavior.',
     fields: 'surface.recon:mode:prepare|aggregate,section:overview|technologies|functions|clues|collection,offset,limit:1..50,refresh. Prepare collection first. No target traffic or auto-registration. surface.import:mode:preview|apply(default),path,format:openapi|javascript|har|artex|sarif|assessment_hints|actuator_mappings,base_url,offset,limit:1..100(default25);apply snapshot_id alone,mutually exclusive with path/format/base_url,never rereads the original file;each apply writes only the requested page,follow next_input(snapshot_id,mode:apply). Preview saves inventory;truncated reads source_id+snapshot_id via surface.sources. surface.sources: source_id,snapshot_id,status:any|pending_import|registered|needs_binding|conflict|rejected|candidate,offset,limit;omit source_id to list sources,provide source_id/snapshot_id for items. surface.register/batch:exact ops,1..50;inputs:location/selector/consumer/test_families/schema_branch. surface.list:offset/limit,method/auth. surface.inspect:operation_id. surface.declare_consumer:operation_id,input_location/input_selector,consumer,test_families/schema_branch.' },
@@ -675,10 +677,10 @@ export const GROUPS = Object.freeze([{ name: 'awa_project',
     fields: 'http.preflight/http.capture:operation_id,concrete url,session_id,resource_id,non-auth headers,body OR body_base64 OR body_file(max 1MiB),timeout:>0..60,max_bytes,idempotency_key. anonymous_cookie is public state only. Writes need allow_mutation,effect:test_resource_write,exact fixture. scenario.preflight/run:scenario.steps. run.inspect:run_id. run.recover:stale_seconds. execution.reconcile:run_id,evidence_ids,readback_bindings;never replays. transport.preflight/capture:profile,url,route,lineage,job/transport receipts;mock sender only. provider.job_prepare/run/inspect/reconcile:durable receipts,unknown remote state is never replayed.' },
   { name: 'awa_assess',
     description: 'Evaluate typed controls against current evidence;raw HTTP,private credentials and weak proofs are not public findings.',
-    fields: GUIDANCE.awa_assess },
+    fields: 'Bootstrap binds the host session. phase_status reads or records one phase. ' + GUIDANCE.awa_assess },
   { name: 'awa_report',
-    description: 'Export Chinese evidence-backed reports/redacted reproduction offline. The supported awaited host turn-stopping guard cannot retract streamed text;turn end is not completion.',
-    fields: 'report.coverage:offset/limit;follow render_recovery. report.build:output_dir,stage:draft(default)|final,profile. report.artifact:handle,offset,limit. Draft success never authorizes stopping; final needs a current strict completed finalization_id. HTTP steps:redacted packets plus .http files;replace placeholders and update Content-Length. SQLi adds bound sqlmap -r/-p. No requests are sent.' },
+    description: 'Publish reports offline. The supported awaited host turn-stopping guard cannot retract streamed text.',
+    fields: 'coverage:offset/limit. build:output_dir,stage,profile. Draft success never authorizes stopping. Final needs current finalization_id. artifact:handle,offset,limit.' + EXTERNAL_REPORT_FIELDS },
   { name: 'awa_external',
     description: 'Discover local Yakit/sqlmap and loopback TscanPlus;persist controlled runs and never auto-execute suggestions.',
     fields: GUIDANCE.awa_external },
@@ -700,10 +702,10 @@ export const V2_GROUPS = Object.freeze([
     fields: 'review.finding: hypothesis_id,run_id,control_groups,observation,consumer_point,source_trust,reviewer,proof_scope,material. Agent-recorded reviewers cannot self-declare human approval. review.bind: finding_id,run_id,reviewer,reason. review.disposition: hypothesis_id,status:blocked|not_applicable|ready,prerequisite,applicability_basis,evidence_ids. review.evidence: review_id OR run_id. N/A needs business-fact evidence and never counts as tested.' },
   { name: 'awa_report',
     description: 'Export five separate coverage dimensions with denominators, 12-family/route/consumer/known-case matrices, and Chinese evidence-backed reports. No single percentage.',
-    fields: 'report.matrix:campaign_id. report.build:output_dir,stage:draft|final,campaign_id; final only for completed exhaustion authority. report.compare:campaign_ids (up to two, like units only). report.artifact:handle,offset,limit; follow next_offset and use only artifact:// report handles.' },
+    fields: 'report.matrix:campaign_id. report.build:output_dir,stage:draft|final,campaign_id; final only for completed exhaustion authority. report.compare:campaign_ids (up to two, like units only). report.artifact:handle,offset,limit; follow next_offset and use only artifact:// report handles.' + EXTERNAL_REPORT_FIELDS },
   { name: 'awa_admin',
     description: 'Low-frequency project, identity, resource and help operations. Private credentials never cross origins; labels alone do not verify identity.',
-    fields: 'project.create/list/status/update; assessment_mode:assessment|src at creation only,SRC allow_mutation:false. project.migrate:dry_run|apply with private verified backup and zero target requests. project.rollback:ledger_id,verified legacy_read_only view. project.projection:inspect|rebuild|compare,offline only. integration.import: exchange(schema:dsh-purge-awa/v1),offline scoped unverified candidates; integration.export: import_id?,offset,limit,redacted proof references. identity.actor/session/verify/resource; action.help. Identity values must be server-verifiable; sessions bind exact actors and origins.' },
+    fields: 'project.create/list/status/update;assessment_mode:assessment|src at creation;SRC mutation false. assessment.bootstrap:project_id,target?;trusted host,offline P0. assessment.phase_status:status|transition;never arms execution. project.derive:child_project_id,target,scope,reason,expected_parent_revision,exclude?;subset only. host.status:no fields;shell guard unavailable. project.migrate:dry_run|apply,verified backup,zero target requests. project.rollback:ledger_id,verified legacy_read_only. project.projection:inspect|rebuild|compare,offline. integration.import:exchange(schema:dsh-purge-awa/v1),offline unverified candidates;integration.export:import_id?,offset,limit,redacted proof refs. identity.actor/session/verify/resource;action.help. Identity must be server-verifiable;sessions bind actors/origins.' },
 ].map(group => Object.freeze({ ...group, actions: V2_ACTION_GROUPS[group.name] })));
 
 export function toolDefinitions(defineTool, config = {}, invoke = invokeEngine, ownerSignal, options = {}) {
@@ -716,7 +718,7 @@ export function toolDefinitions(defineTool, config = {}, invoke = invokeEngine, 
     timeoutMs: settings.timeoutMs,
     parameters: {
       action: { type: 'string', enum: group.actions, required: true, description: 'Exact action. Help: ' + helpGroup + ' action.help input:{name:"<action>"}.' },
-      project_id: { type: 'string', description: 'Project ID; required except action.help,runtime.probe,project.list. Creation may supply input.project_id.' },
+      project_id: { type: 'string', description: 'Project ID; omit for action.help,runtime.probe,project.list; creation may use input.project_id.' },
       input: { type: 'object', additionalProperties: true, description: `Help: ${helpGroup} action.help input:{name:"<action>"} Fields stay in input. ` + group.fields },
     },
     output: {
@@ -743,8 +745,10 @@ export function toolDefinitions(defineTool, config = {}, invoke = invokeEngine, 
         }
         const callSettings = selectedMode === 'src' && settings.assessmentMode !== 'src'
           ? Object.freeze({ ...settings, assessmentMode: 'src' }) : settings;
+        const hostSessionId = exec?.agent?.session?.header?.id;
         const payload = assessmentArguments(callSettings, args.action,
-          { ...input, ...(args.project_id !== undefined ? { project_id: args.project_id } : {}) });
+          { ...input, ...(args.project_id !== undefined ? { project_id: args.project_id } : {}) },
+          { hostSessionId });
         const callerSignal = exec?.signal;
         const signal = ownerSignal && callerSignal ? AbortSignal.any([callerSignal, ownerSignal]) : ownerSignal ?? callerSignal;
         const references = {};
@@ -772,7 +776,7 @@ export function toolDefinitions(defineTool, config = {}, invoke = invokeEngine, 
         };
         await observe({ phase: 'start' });
         try {
-          const value = await invoke(callSettings, args.action, payload, { signal });
+          const value = await invoke(callSettings, args.action, payload, { signal, hostSessionId });
           const failureCode = typeof value?.error?.code === 'string' && /^[A-Za-z0-9_:-]{1,80}$/.test(value.error.code)
             ? value.error.code : undefined;
           await observe({ phase: 'success', ok: value?.ok === true,

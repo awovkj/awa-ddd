@@ -12,6 +12,10 @@ import time
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
+from .outbound_policy import host_egress_status
+from .report_privacy import PRIVACY_RULE_VERSION, scan_report_material
+from .store import EngineError
+
 
 _PRIVATE_KEYS = {
     "headers", "request", "response", "body", "body_preview", "body_base64",
@@ -21,6 +25,7 @@ _PRIVATE_KEYS = {
     "request_headers", "response_headers", "session_headers", "proxy_authorization", "set_cookie",
     "client_secret", "id_token", "session_token", "private_key", "credential", "jwt",
     "auth_token", "api_token", "x_auth_token", "x_session_token", "basic",
+    "host_session_id",
     "credential_signature", "credential_nonce", "redaction_context_sha256", "candidate_closure_context",
 }
 _PRIVATE_KEYS = {re.sub(r"[^a-z0-9]", "", name) for name in _PRIVATE_KEYS}
@@ -77,7 +82,6 @@ def _report_redaction_selftest(project, text, *, check_routes=True):
     common route fragments became unreadable.  A report must not be published
     if its own non-secret route vocabulary is not intact.
     """
-    from .store import EngineError
     if not check_routes:
         return
     # The old single-character replacement bug also destroyed ordinary route
@@ -128,6 +132,57 @@ def safe_metadata(value, depth=0, *, preserve_placeholders=False):
     if value is None or isinstance(value, (bool, int, float)):
         return value
     return safe_text(value)
+
+
+def _egress_status():
+    """Keep the host-wide egress blind spot in every report snapshot."""
+    status = host_egress_status()
+    return {
+        "host_guard": str(status.get("host_guard") or "not_installed"),
+        "coverage_gap": str(
+            status.get("coverage_gap") or "host_shell_guard_unavailable"),
+        "out_of_band_requests": status.get("out_of_band_requests"),
+    }
+
+
+def _claim_text(text, *, code_block_safe=True):
+    """Remove examples and excerpts whose content is not report prose."""
+    if not isinstance(text, str):
+        return ""
+    if code_block_safe:
+        text = re.sub(
+            r"(?ms)^[ \t]*```[^\r\n]*\r?\n.*?^[ \t]*```[ \t]*$",
+            "\n",
+            text,
+        )
+    return text
+
+
+def _claim_receipt(text, *, stage, scope):
+    from .reporting.claim_lint import CLAIM_RULESET, lint_text
+    result = lint_text(_claim_text(text))
+    if result.get("ok") is not True:
+        raise EngineError(
+            "report_claim",
+            "Report claim lint failed; narrow absolute claims to current proof "
+            "material before publication",
+            {
+                "matches": int(result.get("error_count") or 0),
+                "blocked": True,
+                "requests_sent": 0,
+                "requests_replayed": 0,
+            },
+        )
+    return {
+        "ok": True,
+        "status": "passed",
+        "rules_version": CLAIM_RULESET,
+        "stage": stage,
+        "scope": scope,
+        "checked_claims": int(result.get("checked_claims") or 0),
+        "error_count": 0,
+        "draft_and_final_enforced": True,
+    }
 
 
 def coverage(project):
@@ -250,12 +305,16 @@ def _executive_markdown(summary):
             break
     completion = summary.get("completion") or {}
     continuation = summary.get("continuation") or {}
+    egress = summary.get("egress_status") or _egress_status()
     lines += ["", "## 覆盖状态", "",
               "- 完成状态：" + str(completion.get("status") or "unknown"),
               "- 已求值义务：" + str(summary.get("coverage", {}).get("evaluated", 0)) + " / " + str(summary.get("coverage", {}).get("total", 0)),
               "- 仍未完成：ready=" + str(continuation.get("ready_total", 0))
               + "，review=" + str(continuation.get("review_total", 0))
               + "，blocked=" + str(continuation.get("blocked_total", 0)),
+              "- 宿主出口控制：" + str(egress.get("host_guard") or "not_installed")
+              + "；覆盖缺口：" + str(egress.get("coverage_gap") or "host_shell_guard_unavailable"),
+              "- 带外请求数：不可观测（out_of_band_requests=null）；本报告不能证明所有脚本或宿主请求均受控。",
               "", "## 说明", "",
               "本摘要面向决策，详细证据、完整 HTTP 包与复现步骤见同批次完整报告或 technical 报告。",
               "报告为阶段快照，不自动代表全量覆盖或完成授权。", ""]
@@ -536,6 +595,7 @@ def _render(summary):
     continuation = summary.get("continuation") or {}
     finalization = summary.get("finalization") or {}
     delivery = summary.get("delivery_status", "draft")
+    egress = summary.get("egress_status") or _egress_status()
     stage_labels = {"draft": "草稿 / 阶段快照（非完成凭证）",
                     "final-completed": "最终交付（仅限已登记授权任务）"}
     stage_warnings = {
@@ -572,6 +632,9 @@ def _render(summary):
             "- 当前续接判定：" + ("仍需继续" if continuation.get("continue_required") else "登记范围已通过严格闭环；不等于目标绝对安全"),
             "- 剩余 ready / review / blocked：" + str(continuation.get("ready_total", 0)) + " / "
             + str(continuation.get("review_total", 0)) + " / " + str(continuation.get("blocked_total", 0)),
+             "- 宿主出口控制：" + _md(egress.get("host_guard") or "not_installed")
+             + "；覆盖缺口：" + _md(egress.get("coverage_gap") or "host_shell_guard_unavailable")
+             + "；带外请求数不可观测（out_of_band_requests=null）",
             "- 自动停止策略：exhaustion_only；旧部分退出记录不获得当前停测权限",
             "- 停止记录：" + _md(finalization.get("id") or "无（草稿不能作为结束授权）"),
             "- 停止理由：" + _md(stop_labels.get(finalization.get("reason"), "无（阶段快照不能授权停止）")),
@@ -580,7 +643,8 @@ def _render(summary):
             "- 后续检查 / 恢复入口：plan.checkpoint", "",
             "## 执行摘要", "",
             "本报告来自当前证据求值快照，不是漏洞全集。接口登记、成功请求、工具安装和人工发现数量均不等于安全测试完成。",
-            "报告生成没有发送新请求。凭据、令牌、验证码、敏感配置及支付密码被替换；复现包仅包含经过校验的脱敏请求模板。", "",
+             "报告生成没有发送新请求。凭据、令牌、验证码、敏感配置及支付密码被替换；复现包仅包含经过校验的脱敏请求模板。",
+             "宿主侧脚本、WSL 和直接 MCP 出口尚未受控，报告无法观测其带外请求数量；相关材料不能据此获得受管执行证明。", "",
             "- 当前有效发现：" + str(groups.get("current", 0)) + "；历史 / 已撤回 / 当前不可验证：" + str(groups.get("historical", 0)),
             "- 已求值义务：" + str(evaluated.get("evaluated", 0)) + " / " + str(evaluated.get("obligations", 0))
             + "；待完成：" + str(evaluated.get("open", 0)) + "；受阻：" + str(evaluated.get("blocked", 0)),
@@ -680,7 +744,7 @@ def _render(summary):
     rows += ["", "### 操作来源与可信度", ""]
     rows.extend("- " + _md(json.dumps(operation, ensure_ascii=False, sort_keys=True)) for operation in summary["operation_metadata"])
     rows += ["", "## 交付限制与校验", "",
-             "- 只报告已登记和已观察范围；队列为空也不证明未发现的攻击面不存在漏洞。",
+             "- 只报告已登记和已观察范围；空队列表示当前没有可执行的已登记工作，未知攻击面仍不在该队列的证明范围内。",
              "- " + frontier_notice + "阻塞或外部退出声明不会因此成为独立核验的事实。",
              "- XSS 绑定覆盖仅限已验证的精确消费链：POST 存储型 JSON、GET 精确攻击 URL；多页面 dialog 归因歧义、未捕获 fill 值或缺少摘要绑定的文档请求头时仍保留部分或未绑定，不能用空白页或无弹窗外推排除。",
              "- 导入结论、扫描告警和模拟材料不会自动变为当前执行证明。",
@@ -713,7 +777,7 @@ def _require_final_delivery(project, evaluated, continuation, finalization):
         _valid_frontier,
         control,
     )
-    from .store import EngineError, canonical
+    from .store import canonical
 
     remaining = finalization.get("remaining") or {}
     zero_counts = ("ready_total", "review_total", "blocked_total", "unresolved_total")
@@ -841,8 +905,8 @@ def publish_report_batch(project, output_dir, *, files, manifest):
     The complete material tree is written under a fresh sibling staging
     directory and becomes visible with one rename.
     """
-    from .store import EngineError
-
+    from .reporting.external_reports import index_summary
+    from .report_artifacts import valid_report_member
     if not isinstance(files, dict) or not files:
         raise EngineError(
             "report_material", "A report batch requires at least one file")
@@ -851,25 +915,30 @@ def publish_report_batch(project, output_dir, *, files, manifest):
             "report_manifest", "A report manifest must be an object")
     material = {}
     for relative, data in files.items():
-        if not isinstance(relative, str) or not relative \
-                or not isinstance(data, bytes):
+        if not valid_report_member(relative) or not isinstance(data, bytes):
             raise EngineError(
                 "report_material",
-                "Report file names must be strings and contents bytes",
+                "Report files require portable relative member names and exact bytes",
             )
         material[relative] = data
     generated = datetime.now(timezone.utc)
+    generated_at = generated.isoformat()
+    project_id = project.config.get("project_id") or project.base.name
     parent = _check_plain_path(
         output_dir if output_dir is not None else project.base / "reports")
-    parent.mkdir(parents=True, exist_ok=True)
     batch = generated.strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:12]
     destination = parent / batch
-    staging = Path(tempfile.mkdtemp(prefix=".report-", dir=parent))
-    written, directories = [], set()
     manifest_document = {
         **manifest,
         "format_version": manifest.get("format_version", 1),
-        "generated_at": manifest.get("generated_at", generated.isoformat()),
+        "project_id": project_id,
+        "generated_at": manifest.get("generated_at", generated_at),
+        "privacy_rule_version": PRIVACY_RULE_VERSION,
+        "external_reports": index_summary(project),
+        "privacy_check": "passed",
+        "claim_lint": manifest.get(
+            "claim_lint", {"ok": True, "status": "passed"}),
+        "egress_status": _egress_status(),
         "files": [
             {
                 "path": relative,
@@ -881,6 +950,7 @@ def publish_report_batch(project, output_dir, *, files, manifest):
         "credentials_redacted": True,
         "executed_by_report": False,
     }
+    manifest_document.pop("manifest_sha256", None)
     manifest_document["manifest_sha256"] = hashlib.sha256(
         json.dumps(
             manifest_document,
@@ -900,7 +970,12 @@ def publish_report_batch(project, output_dir, *, files, manifest):
             ) + "\n"
         ).encode("utf-8"),
     }
+    scan_report_material(material, manifest_bytes=all_material["manifest.json"])
+    parent.mkdir(parents=True, exist_ok=True)
+    staging = None
+    written, directories = [], set()
     try:
+        staging = Path(tempfile.mkdtemp(prefix=".report-", dir=parent))
         for relative, data in all_material.items():
             relative_path = Path(relative)
             path = staging / relative_path
@@ -920,7 +995,7 @@ def publish_report_batch(project, output_dir, *, files, manifest):
                 stream.write(data)
         _publish_report(staging, destination, parent)
     finally:
-        if staging.exists():
+        if staging is not None and staging.exists():
             for path in written:
                 path.unlink(missing_ok=True)
             for path in sorted(
@@ -941,12 +1016,17 @@ def publish_report_batch(project, output_dir, *, files, manifest):
         "manifest": destination / "manifest.json",
         "manifest_sha256": hashlib.sha256(
             all_material["manifest.json"]).hexdigest(),
-        "generated_at": generated.isoformat(),
+        "generated_at": generated_at,
+        "privacy": {
+            "ok": True,
+            "status": "passed",
+            "privacy_rule_version": PRIVACY_RULE_VERSION,
+        },
+        "egress_status": _egress_status(),
     }
 
 
 def build_report(project, output_dir=None, *, stage="draft", finalization_id=None, profile="full"):
-    from .store import EngineError
     if not isinstance(stage, str) or stage not in {"draft", "final"}:
         raise EngineError("report_stage", "Report stage must be draft or final")
     if profile not in {"full", "technical", "executive", "both", "repro"}:
@@ -998,6 +1078,7 @@ def build_report(project, output_dir=None, *, stage="draft", finalization_id=Non
             "finalization": finalization,
             "project_id": project.config.get("project_id") or project.base.name,
             "generated_at": generated.isoformat(),
+            "egress_status": _egress_status(),
             "scope": _scope(project.config),
             "coverage": evaluated,
             "finding_groups": _finding_groups(evaluated.get("findings") or []),
@@ -1033,60 +1114,56 @@ def build_report(project, output_dir=None, *, stage="draft", finalization_id=Non
                                          files=reproduction["files"])
     report_text = _executive_markdown(summary) if profile == "executive" else _render(summary)
     _report_redaction_selftest(project, report_text)
+    claim_scope = "executive" if profile == "executive" else "full"
+    claim_receipt = _claim_receipt(
+        report_text, stage=stage, scope=claim_scope)
     report_bytes = report_text.encode("utf-8")
     executive_bytes = None
+    executive_claim = None
     if profile == "both":
         executive_text = _executive_markdown(summary)
         _report_redaction_selftest(project, executive_text, check_routes=False)
+        executive_claim = _claim_receipt(
+            executive_text, stage=stage, scope="executive")
         executive_bytes = executive_text.encode("utf-8")
-    digest = hashlib.sha256(report_bytes).hexdigest()
-    summary["report_sha256"] = digest
+    summary["report_sha256"] = hashlib.sha256(report_bytes).hexdigest()
+    summary["claim_lint"] = {
+        **claim_receipt,
+        "executive": executive_claim,
+    }
     summary_bytes = (json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
-    parent = _check_plain_path(output_dir if output_dir is not None else project.base / "reports")
-    parent.mkdir(parents=True, exist_ok=True)
-    batch = generated.strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:12]
-    destination = parent / batch
-    staging = Path(tempfile.mkdtemp(prefix=".report-", dir=parent))
-    written, directories = [], set()
-    try:
-        material = {"report.md": report_bytes, "summary.json": summary_bytes,
-                    **({} if profile == "executive" else reproduction["files"])}
-        if profile == "both":
-            material["executive.md"] = executive_bytes
-        manifest = {"format_version": 1, "generated_at": summary["generated_at"], "project_id": summary["project_id"],
-                    "stage": summary["stage"], "delivery_status": summary["delivery_status"],
-                    "completion": summary["completion"], "continuation": summary["continuation"],
-                    "finalization": summary["finalization"],
-                    "files": [{"path": path, "sha256": hashlib.sha256(data).hexdigest(), "size_bytes": len(data)}
-                              for path, data in sorted(material.items())], "credentials_redacted": True,
-                    "executed_by_report": False}
-        manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
-        material["manifest.json"] = manifest_bytes
-        for relative, data in material.items():
-            relative_path = Path(relative)
-            path = staging / relative_path
-            if relative_path.is_absolute() or ".." in relative_path.parts or staging.resolve() not in path.resolve().parents:
-                raise ValueError("Report artifact escaped staging")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            directories.update(item for item in path.parents if item != staging and staging in item.parents)
-            with path.open("xb") as stream:
-                written.append(path)
-                stream.write(data)
-        _publish_report(staging, destination, parent)
-    finally:
-        # Only known files in our fresh staging directory are removed on failure.
-        if staging.exists():
-            for path in written:
-                path.unlink(missing_ok=True)
-            for path in sorted(directories, key=lambda item: len(item.parts), reverse=True):
-                path.rmdir()
-            staging.rmdir()
+    material = {"report.md": report_bytes, "summary.json": summary_bytes,
+                **({} if profile == "executive" else reproduction["files"])}
+    if profile == "both":
+        material["executive.md"] = executive_bytes
+    published = publish_report_batch(
+        project,
+        output_dir,
+        files=material,
+        manifest={
+            "format_version": 1,
+            "generated_at": summary["generated_at"],
+            "project_id": summary["project_id"],
+            "stage": summary["stage"],
+            "delivery_status": summary["delivery_status"],
+            "completion": summary["completion"],
+            "continuation": summary["continuation"],
+            "finalization": summary["finalization"],
+            "claim_lint": summary["claim_lint"],
+        },
+    )
+    destination = published["destination"]
+    from .report_artifacts import handle_for_path
+    report_path = destination / "report.md"
+    managed = destination.parent == project.base / "reports"
     return {"stage": summary["stage"], "completion": summary["completion"], "continuation": summary["continuation"],
             "delivery_status": summary["delivery_status"], "finalization": summary["finalization"], "profile": profile,
-            "verification_assurance": summary["verification_assurance"],
-            "report": str(destination / "report.md"), "summary": str(destination / "summary.json"),
-            "report_sha256": digest, "summary_sha256": hashlib.sha256(summary_bytes).hexdigest(),
-            "manifest": str(destination / "manifest.json"), "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
-            "reproduction_dir": str(destination / "reproduction") if reproduction["files"] else None,
+            "verification_assurance": summary["verification_assurance"], "claim_lint": summary["claim_lint"],
+            "egress_status": published["egress_status"],
+            "report": str(report_path), "summary": str(destination / "summary.json"),
+            **({"report_handle": handle_for_path(project, report_path)} if managed else {}),
+            "report_sha256": published["sha256"]["report.md"], "summary_sha256": published["sha256"]["summary.json"],
+            "manifest": str(published["manifest"]), "manifest_sha256": published["manifest_sha256"],
+            "reproduction_dir": str(destination / "reproduction") if profile != "executive" and reproduction["files"] else None,
             "reproduction_metadata_only": summary.get("reproduction_metadata_only", False),
             "snapshot": True, "generated_at": summary["generated_at"]}

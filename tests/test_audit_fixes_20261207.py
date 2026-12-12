@@ -382,13 +382,16 @@ class HostShellCoverageGapTest(unittest.TestCase):
         self.assertNotIn("command", run)
         self.assertEqual(64, len(run["command_sha256"]))
 
-    def test_no_command_means_no_blindspot(self):
-        from awa_ddd import completeness
+    def test_no_classified_command_keeps_unknown_host_egress_visible(self):
+        from awa_ddd.__main__ import dispatch
         fx.register(self.project, "http://fixture.invalid/x", inputs=[])
         engine.build_plan(self.project)
-        summary = completeness.audit(self.project, {})
-        self.assertNotIn("host_shell_guard_unavailable",
-                         {row["code"] for row in summary["technical_blindspots"]})
+        summary = dispatch(self.root, "plan.audit", {"project_id": self.project.project_id})
+        gap = next(row for row in summary["technical_blindspots"] if row["code"] == "host_shell_guard_unavailable")
+        self.assertEqual(0, gap["classification_total"])
+        self.assertIsNone(gap["out_of_band_requests"])
+        workbench = dispatch(self.root, "project.workbench", {"project_id": self.project.project_id})
+        self.assertEqual(gap["code"], workbench["host_egress"]["coverage_gap"])
 
 
 if __name__ == "__main__":

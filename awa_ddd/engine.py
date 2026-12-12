@@ -12,7 +12,7 @@ from functools import wraps
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit, parse_qs, parse_qsl
 from .store import Project, EngineError, canonical, now, contained
-from .scope import normalize_url, require_scope, bind_operation, validate_config
+from .scope import _matches, normalize_url, require_scope, bind_operation, validate_config
 from .transport import request, response_json, pointer, headers_map
 
 
@@ -101,12 +101,16 @@ def create_project(workspace, args):
         raise EngineError("assessment_mode_mismatch", "Session and new project assessment modes must match")
     if selected_mode == "src" and args.get("allow_mutation") is True:
         raise EngineError("src_write_denied", "SRC projects cannot enable mutation")
-    config = validate_config({"project_id": args["project_id"], "target": args["target"],
+    project_config = {"project_id": args["project_id"], "target": args["target"],
         "scope": args.get("scope"), "exclude": args.get("exclude", []),
+        "exclude_status": "supplied" if "exclude" in args else "unspecified",
         "allow_mutation": args.get("allow_mutation") is True,
         "assessment_mode": selected_mode,
         "coverage_policy": _coverage_policy(args.get("coverage_policy")),
-        "created_at": now(), "schema_version":1})
+        "created_at": now(), "schema_version":1}
+    if "assessment_model" in args:
+        project_config["assessment_model"] = args["assessment_model"]
+    config = validate_config(project_config)
     with Project(workspace, args["project_id"], create=True) as project:
         if project.config:
             raise EngineError("project_exists", "Project already exists; resume it without reinitializing")
@@ -245,7 +249,7 @@ def update_project(project, args):
             "immutable assessment_mode check; create a derived project for scope or objective changes.",
             {"unsupported_fields": unsupported, "supported_fields": sorted(supported),
              "scope_changed": "scope" in unsupported,
-             "next_action": "project.create" if "scope" in unsupported else "action.help",
+             "next_action": "project.derive" if "scope" in unsupported else "action.help",
              "help_action": "action.help", "help_input": {"name": "project.update"}})
     from .assessment_mode import normalize_mode
     if "assessment_mode" in args and normalize_mode(args["assessment_mode"]) != normalize_mode(config.get("assessment_mode")):
@@ -254,6 +258,15 @@ def update_project(project, args):
         value = args["allow_mutation"]
         if not isinstance(value, bool):
             raise EngineError("config", "allow_mutation must be a boolean")
+        if value is True and project.get_metadata("assessment_derivation"):
+            raise EngineError(
+                "derived_write_forbidden",
+                "Derived projects cannot enable mutation",
+                {
+                    "next_action": "project.derive",
+                    "requests_sent": 0,
+                },
+            )
         if value and config.get("assessment_mode") == "src":
             raise EngineError("src_write_denied", "SRC projects cannot enable mutation")
         if value != config.get("allow_mutation"):
@@ -261,14 +274,27 @@ def update_project(project, args):
             config["allow_mutation"] = value
     if "exclude" in args:
         value = args["exclude"]
-        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
-            raise EngineError("config", "exclude must be an array of URL prefixes")
-        from .scope import normalize_url
-        for rule in value:
-            normalize_url(rule)
-        if value != (config.get("exclude") or []):
-            changes["exclude"] = {"from": config.get("exclude") or [], "to": value}
-            config["exclude"] = value
+        previous = config.get("exclude", [])
+        normalized = validate_config({**config, "exclude": value})["exclude"]
+        removed = [
+            rule for rule in previous
+            if not any(_matches(candidate, rule) for candidate in normalized)
+        ]
+        if removed:
+            raise EngineError(
+                "exclude_removal_forbidden",
+                "Existing project exclusions cannot be removed; create a derived project for a narrower scope",
+                {
+                    "scope_changed": True,
+                    "next_action": "project.derive",
+                    "help_action": "action.help",
+                    "help_input": {"name": "project.update"},
+                },
+            )
+        if normalized != previous or config.get("exclude_status") != "supplied":
+            changes["exclude"] = {"from": previous, "to": normalized}
+            config["exclude"] = normalized
+            config["exclude_status"] = "supplied"
     if "coverage_policy" in args:
         value = _coverage_policy(args["coverage_policy"])
         if value != config.get("coverage_policy", "legacy"):

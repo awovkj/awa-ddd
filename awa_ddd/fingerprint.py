@@ -21,6 +21,11 @@ RUNTIME_RESOURCE_HASHES = {
         "04d6fecaafb5e3d20a38fc3b64fed84bb3830a7759a8c00400ebcb87331fec00",
     "resources/js_parser/vendor/acorn/dist/acorn.mjs":
         "76254fc76529713b4dfd2532972d17a991ffd9aafeebb1f977445b5506b9fb0b",
+    "resources/techniques/client-core.json": "b7a3a7453956d20fef44a69286dfb2f13262a57ab11963d4daa6d0389727f84f",
+    "resources/techniques/golden_routes.json": "a609bfb7199d084768d101c01cef40fd77f815650c0b611002aec50e20793ba9",
+    "resources/techniques/protocol-gaps.json": "fe477cd0936bef4a989747eabebedfc400e8b41efc81106a2c77055983ea2113",
+    "resources/techniques/recon.json": "ed9e80434118f472c25b60e96f2d2c1a5b0d087aa5cc66bbd43805070a68eced",
+    "resources/techniques/web-core.json": "70da1f7b68b636ee7031d84edb23e7ec5479f8b630d532d7bd56d1a04d208bfb",
 }
 
 
@@ -42,14 +47,14 @@ def core_manifest(root=None):
     for relative, expected in RUNTIME_RESOURCE_HASHES.items():
         path = package / relative
         if path.is_symlink() or not path.is_file():
-            raise RuntimeError("The installed JavaScript parser resource is missing or linked: " + relative)
+            raise RuntimeError("The installed runtime resource is missing or linked: " + relative)
         try:
             path.resolve(strict=True).relative_to(package.resolve(strict=True))
         except ValueError as exc:
-            raise RuntimeError("The installed JavaScript parser resource escaped the package: " + relative) from exc
+            raise RuntimeError("The installed runtime resource escaped the package: " + relative) from exc
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
         if actual != expected:
-            raise RuntimeError("The installed JavaScript parser resource changed: " + relative)
+            raise RuntimeError("The installed runtime resource changed: " + relative)
         files.append({"path": "awa_ddd/" + relative, "sha256": actual})
     files.sort(key=lambda row: row["path"])
     return {"schema": "awa-core-manifest/v1", "sha256": _digest(files), "files": files,

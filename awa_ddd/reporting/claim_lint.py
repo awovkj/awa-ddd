@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+from ..domain.review import WEAK_PROOF_SCOPES
 from ..store import EngineError
 
 
@@ -15,6 +16,11 @@ FINDING_CLASSES = {
     "observation", "hardening", "operational_issue", "vulnerability",
 }
 SEVERITY_ORDER = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+_OBSERVATION_ONLY_SCOPES = WEAK_PROOF_SCOPES | {
+    "scanner_signal", "fingerprint", "route_observation", "static_sink",
+    "identical_response", "same_response", "http_403", "request_rejected",
+    "third_party_cname", "acao_wildcard", "public_session",
+}
 
 # Guarded methodological prose (for example, "不能外推为全站结论") is not an
 # assertion.  The guard is deliberately short so a distant qualifier cannot
@@ -23,15 +29,17 @@ _ABSOLUTE_PATTERNS = (
     ("offline", re.compile(r"已(?:经)?下线|站点下线|网站下线|\b(?:site|service|host)\s+(?:is\s+)?offline\b", re.I)),
     ("completely_safe", re.compile(r"完全安全|绝对安全|彻底安全|\bcompletely\s+safe\b", re.I)),
     ("no_vulnerabilities", re.compile(r"无(?:任何)?漏洞|没有漏洞|不存在漏洞|\bno\s+vulnerabilit(?:y|ies)\b", re.I)),
+    ("all_complete", re.compile(r"全部(?:已经|已)?完成|\ball\s+(?:tests|checks)\s+(?:(?:are|were|have\s+been)\s+)?complete(?:d)?\b", re.I)),
+    ("nothing_to_report", re.compile(r"不可再报|\bnothing\s+(?:else|more)\s+to\s+report\b", re.I)),
     ("site_wide", re.compile(r"全站|整站|全站点|\bsite[- ]wide\b|\bentire\s+site\b", re.I)),
     ("proven_absence", re.compile(r"证明无|已证明不存在|证明不存在|\bproven\s+(?:absence|not\s+present)\b", re.I)),
     ("dangling", re.compile(r"\bdangling(?:\s+(?:cname|subdomain|dns))?\b", re.I)),
     ("takeover", re.compile(r"接管|\bsubdomain\s+takeover\b|\btakeover\b|\btaken\s+over\b", re.I)),
 )
 _GUARD_RE = re.compile(
-    r"(?:不能|不得|避免|并非|不是|不代表|不等于|未证明|无证据表明|"
-    r"not\s+(?:proof\s+of|a|an)|no\s+proof\s+of|without\s+proof\s+of)"
-    r"(?:(?:外推|推导|断言|声称|认为|认定|视为|证明|称|得出|为|是|的|到|至)|\s){0,6}$",
+    r"(?:不能|不得|避免|并非|不是|不代表|不等于|不证明|未证明|无证据表明|"
+    r"cannot\s+(?:claim|conclude)|not\s+(?:proof\s+of|a|an)|no\s+proof\s+of|without\s+proof\s+of)"
+    r"(?:(?:外推|推导|断言|声称|认为|认定|视为|写成|证明|目标|称|得出|为|是|的|到|至)|\s){0,6}[‘“\"']?$",
     re.I,
 )
 
@@ -237,10 +245,11 @@ def classify_finding(finding, proof=None):
             base = "observation"
             rationale = "Reachability evidence remains path-specific."
         required = ["all_relevant_paths", "resolver_route_tls_application_observations"]
-    elif accepted and accepted.issubset({
-            "scanner_signal", "fingerprint", "route_observation", "static_sink",
-            "identical_response", "same_response", "http_403", "request_rejected",
-            "third_party_cname", "acao_wildcard", "public_session"}):
+    elif accepted and accepted.issubset(WEAK_PROOF_SCOPES):
+        base = "observation"
+        rationale = "Weak semantic or parser scope does not establish vulnerability impact."
+        required = ["impact_specific_evidence"]
+    elif accepted and accepted.issubset(_OBSERVATION_ONLY_SCOPES):
         base = "observation"
         rationale = "Scanner, fingerprint, rejection or equivalent-response signals need a separate impact proof."
         required = ["positive_behavioral_control", "negative_control", "actual_impact"]
@@ -276,6 +285,34 @@ classify_observation = classify_finding
 def _guarded(text, match):
     prefix = text[max(0, match.start() - 24):match.start()]
     return _GUARD_RE.search(prefix.strip()) is not None
+
+
+CLAIM_RULESET = "awa-report-claims/v2"
+CLAIM_TYPES = tuple(code for code, _ in _ABSOLUTE_PATTERNS)
+
+
+def _assertions(text):
+    for code, pattern in _ABSOLUTE_PATTERNS:
+        for match in pattern.finditer(text):
+            if code == "all_complete" and text[max(0, match.start() - 2):match.start()].endswith(("没有", "未")):
+                continue
+            if not _guarded(text, match):
+                yield code, match
+
+
+def unverified_claim_summary(text):
+    """Bound diagnostics independently of input size. No source excerpts leave the importer."""
+    by_type = {}
+    count = 0
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        for code, _ in _assertions(line):
+            item = by_type.setdefault(code, {"claim_type": code, "first_line": number, "count": 0})
+            item["count"] += 1
+            count += 1
+    return {"rules_version": CLAIM_RULESET, "ok": count == 0, "error_count": count,
+            "issues": list(by_type.values())}
 
 
 def _scope_allows(code, proof):
@@ -337,25 +374,22 @@ def lint_claims(claims, *, proof=None, proof_scope=None, evidence_complete=None,
             "field": claim.get("field"),
             "finding_id": claim.get("finding_id"),
         }
-        for code, pattern in _ABSOLUTE_PATTERNS:
-            for match in pattern.finditer(text):
-                if _guarded(text, match):
-                    continue
-                reason = None
-                if not complete:
-                    reason = "Absolute claim lacks complete current proof material."
-                elif not _scope_allows(code, receipt):
-                    reason = "Absolute claim is outside the accepted proof scope."
-                if reason:
-                    errors.append({
-                        **location,
-                        "code": "unsupported_absolute_claim",
-                        "claim_type": code,
-                        "excerpt": match.group(0),
-                        "reason": reason,
-                        "proof_scope": sorted(_accepted(receipt)),
-                        "evidence_complete": bool(complete),
-                    })
+        for code, match in _assertions(text):
+            reason = None
+            if not complete:
+                reason = "Absolute claim lacks complete current proof material."
+            elif not _scope_allows(code, receipt):
+                reason = "Absolute claim is outside the accepted proof scope."
+            if reason:
+                errors.append({
+                    **location,
+                    "code": "unsupported_absolute_claim",
+                    "claim_type": code,
+                    "excerpt": match.group(0),
+                    "reason": reason,
+                    "proof_scope": sorted(_accepted(receipt)),
+                    "evidence_complete": bool(complete),
+                })
     return {
         "ok": not errors,
         "status": "passed" if not errors else "failed",
@@ -380,6 +414,7 @@ def _merge(name, results):
         "checked_findings": sum(row.get("checked_findings", 0) for row in results),
         "errors": errors,
         "error_count": len(errors),
+        "rules_version": CLAIM_RULESET,
         "stage": name,
     }
 

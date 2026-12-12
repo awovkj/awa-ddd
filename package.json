@@ -31,6 +31,8 @@
     "locale/*.json",
     "icon.svg",
     "docs/**/*.md",
+    "!docs/SESSION-TOOL-ADOPTION-20261211.md",
+    "!docs/OPTIMIZATION-UPGRADE-20261211.md",
     "examples",
     "cordis.patch.yml",
     "pyproject.toml",

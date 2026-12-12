@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import urlsplit
 
 from .store import EngineError
@@ -18,6 +18,8 @@ _BATCH = re.compile(r"[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}")
 _MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 _MAX_REPORT_FILE_BYTES = 16 * 1024 * 1024
 _MAX_PAGE_CHARACTERS = 8000
+_MEDIA_TYPES = {".md": "text/markdown", ".markdown": "text/markdown", ".json": "application/json",
+                ".http": "application/http", ".xml": "application/xml"}
 
 
 def _link_or_reparse(path):
@@ -38,10 +40,21 @@ def _read_bounded(path, maximum, error_code, message):
     return data
 
 
+def _plain_component(part):
+    return (bool(part) and not part.endswith(".") and len(part) <= 160 and
+            not PureWindowsPath(part).is_reserved() and
+            all(character.isalnum() or character in "._-" for character in part))
+
+
+def valid_report_member(name):
+    return (isinstance(name, str) and name.casefold() != "manifest.json" and
+            all(_plain_component(part) for part in name.split("/")))
+
+
 def _plain_relative_path(project, value):
     if not isinstance(value, str) or not value:
         raise EngineError("report_material", "A managed artifact reference is required")
-    if any(character in value for character in ("\\", "\x00", "%", "?", "#")):
+    if any(ord(c) < 32 or c in "\\%?#" for c in value):
         raise EngineError(
             "report_material",
             "Managed artifact references cannot contain encoded or alternate separators",
@@ -59,14 +72,8 @@ def _plain_relative_path(project, value):
         raise EngineError(
             "report_material", "Malformed or unsupported managed artifact reference"
         )
-    relative = PurePosixPath(parsed.path).parts[1:]
-    if (
-        not relative
-        or any(part in {"", ".", ".."} for part in relative)
-        or any(len(part) > 160 for part in relative)
-        or any(not all(character.isalnum() or character in "._-" for character in part)
-               for part in relative)
-    ):
+    relative = parsed.path[1:].split("/")
+    if not all(_plain_component(part) for part in relative):
         raise EngineError(
             "report_material", "Managed artifact reference contains an unsafe path"
         )
@@ -135,10 +142,21 @@ def _manifest_entry_map(project, batch):
     if not isinstance(manifest, dict):
         raise EngineError("report_material", "The report manifest must be an object")
     expected_project = project.config.get("project_id") or project.base.name
-    if manifest.get("project_id") not in {None, expected_project}:
-        raise EngineError(
-            "report_material", "The report manifest belongs to another project"
-        )
+    if manifest.get("project_id") != expected_project:
+        # V2 batches written before project_id was embedded carry their campaign ID.
+        campaign_id = manifest.get("campaign_id")
+        if ("project_id" in manifest or not isinstance(campaign_id, str) or
+                not re.fullmatch(r"CAM-[a-f0-9]{24}", campaign_id) or
+                project.get("v2_campaign", campaign_id, required=False) is None):
+            raise EngineError("report_material", "The report manifest cannot be attributed to this project")
+    if "manifest_sha256" in manifest or "privacy_rule_version" in manifest:
+        facts = {key: value for key, value in manifest.items() if key != "manifest_sha256"}
+        try:
+            encoded = json.dumps(facts, ensure_ascii=False, sort_keys=True, allow_nan=False).encode("utf-8")
+        except (ValueError, RecursionError) as exc:
+            raise EngineError("report_material", "The report manifest has invalid digest input") from exc
+        if hashlib.sha256(encoded).hexdigest() != manifest.get("manifest_sha256"):
+            raise EngineError("report_material", "The report manifest digest is invalid")
     files = manifest.get("files")
     if not isinstance(files, list):
         raise EngineError("report_material", "The report manifest requires a files array")
@@ -150,11 +168,7 @@ def _manifest_entry_map(project, batch):
         digest = entry.get("sha256")
         size_bytes = entry.get("size_bytes")
         if (
-            not isinstance(relative, str)
-            or not relative
-            or relative.startswith("/")
-            or any(part in {"", ".", ".."} for part in PurePosixPath(relative).parts)
-            or any(character in relative for character in ("\\", "\x00", "%", "?", "#"))
+            not valid_report_member(relative)
             or not isinstance(digest, str)
             or len(digest) != 64
             or any(character not in "0123456789abcdef" for character in digest)
@@ -183,23 +197,6 @@ def _verified_manifest_entry(project, handle, resolved_root, resolved):
     manifest, entries, manifest_bytes = _manifest_entry_map(project, batch)
     relative_file = PurePosixPath(*file_parts).as_posix()
     if relative_file == "manifest.json":
-        embedded = manifest.get("manifest_sha256")
-        if embedded is not None:
-            facts = {
-                key: value
-                for key, value in manifest.items()
-                if key != "manifest_sha256"
-            }
-            expected = hashlib.sha256(
-                json.dumps(
-                    facts,
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    allow_nan=False,
-                ).encode("utf-8")
-            ).hexdigest()
-            if embedded != expected:
-                raise EngineError("report_material", "The report manifest digest is invalid")
         return manifest, manifest_bytes
     entry = entries.get(relative_file)
     if entry is None:
@@ -284,6 +281,8 @@ def read_report_artifact(project, args):
     _, data = _verified_manifest_entry(
         project, handle, resolved_root, resolved
     )
+    from .report_privacy import scan_report_material
+    scan_report_material({PurePosixPath(*relative[1:]).as_posix(): data})
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -302,5 +301,5 @@ def read_report_artifact(project, args):
         "size_bytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
         "complete": end == len(text),
-        "media_type": "text/markdown" if relative[-1].endswith(".md") else "application/json",
+        "media_type": _MEDIA_TYPES.get(PurePosixPath(relative[-1]).suffix.lower(), "text/plain"),
     }

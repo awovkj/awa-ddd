@@ -20,13 +20,23 @@ def _unique_json_object(pairs):
 
 def _dispatch(workspace,action,args):
     from .contracts import CONTRACTS, ALL_CONTRACTS, NO_PROJECT
+    if action == "assessment.bootstrap":
+        validate_action_args(action, args)
+        from .lifecycle import bootstrap
+        return bootstrap(workspace, args)
     if isinstance(action, str) and action in ALL_CONTRACTS and action not in NO_PROJECT and isinstance(args, dict) and args.get("project_id") is not None:
         from .publication import invoke
+        from .lifecycle import require_bound_session, strip_project_session
+        # The host bridge adds this only after reading the trusted execution
+        # context. It is removed before any project handler sees caller input.
+        host_session_id = args.get("host_session_id")
+        args = strip_project_session(args)
         # A migration dry-run must not create WAL files, tables or indexes in the
         # caller's database. Open the read-only snapshot view up front instead of
         # constructing a writable Project and downgrading afterwards.
         preview = action == "project.migrate" and (args.get("mode") or "dry_run") == "dry_run"
         with Project(workspace, args["project_id"], read_only=preview) as project:
+            require_bound_session(project, host_session_id)
             return invoke(project, action, args, _project_dispatch)
     validate_action_args(action, args)
     if action=="action.help":
@@ -49,8 +59,16 @@ def _dispatch(workspace,action,args):
 def _project_dispatch(project, action, args):
     from .assessment_mode import require_action
     require_action(project, action, args)
-    if "required_assessment_mode" in args:
-        args = {key: value for key, value in args.items() if key != "required_assessment_mode"}
+    args = {key: value for key, value in args.items() if key != "required_assessment_mode"}
+    if action == "assessment.phase_status":
+        from .lifecycle import handler
+        return handler(project, action, args)
+    if action == "project.derive":
+        from .derivation import derive_project
+        return derive_project(project.workspace, project, args)
+    if action == "host.status":
+        from .outbound_policy import host_egress_status
+        return {"project_id": project.project_id, **host_egress_status()}
     if action in {"integration.import", "integration.export"}:
         from . import integration
         return {"integration.import": integration.import_exchange,
@@ -106,6 +124,12 @@ def _project_dispatch(project, action, args):
     if action == "report.artifact":
         from .report_artifacts import read_report_artifact
         return read_report_artifact(project, args)
+    if action in {"report.claim_check", "report.external_import", "report.external_list", "report.external_withdraw"}:
+        from .reporting import external_reports
+        return {"report.claim_check": external_reports.check_claims,
+                "report.external_import": external_reports.import_report,
+                "report.external_list": external_reports.list_reports,
+                "report.external_withdraw": external_reports.withdraw_report}[action](project, args)
     if action=="project.update":
         return engine.update_project(project,args)
     if action=="project.workbench":

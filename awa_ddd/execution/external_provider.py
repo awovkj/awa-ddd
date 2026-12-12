@@ -5,12 +5,32 @@ import hashlib
 import json
 from pathlib import Path
 
-from ..domain.common import fail, text, utc_now
+from ..domain.common import fail, stable_id, text, utc_now
 from ..domain.repository import Repository
-from ..store import EngineError, canonical
+from ..store import EngineError, canonical, contained
 
 
 MAX_RECEIPT = 1024 * 1024
+
+
+def _read_receipt(value):
+    if not isinstance(value, str) or not value or value.replace("\\", "/").startswith("//"):
+        fail("v2_external_receipt", "A local receipt file is required")
+    path = Path(value).expanduser().resolve()
+    if not path.is_file():
+        fail("v2_external_receipt", "A regular local receipt file is required")
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_RECEIPT + 1)
+    if len(raw) > MAX_RECEIPT:
+        fail("v2_external_receipt", "External receipts are limited to 1 MiB")
+    try:
+        document = json.loads(raw.decode("utf-8-sig"))
+        normalized = canonical(document).encode("utf-8")
+    except (ValueError, RecursionError):
+        fail("v2_external_receipt", "External receipts require valid UTF-8 JSON")
+    if not isinstance(document, dict):
+        fail("v2_external_receipt", "External receipt must be an object")
+    return path, document, hashlib.sha256(normalized).hexdigest(), hashlib.sha256(raw).hexdigest(), len(raw)
 
 
 def record(project, args):
@@ -25,53 +45,56 @@ def record(project, args):
         fail("v2_campaign_scope", "Hypothesis universe does not belong to the campaign",
              entity_id=hypothesis_id, expected_universe_id=universe.get("id"),
              actual_universe_id=hypothesis.get("universe_id"))
-    path = Path(args["path"]).expanduser().resolve()
-    if not path.is_file() or path.stat().st_size > MAX_RECEIPT:
-        fail("v2_external_receipt", "External receipt must be a local file under 1 MiB")
-    raw = path.read_bytes()
-    try:
-        document = json.loads(raw.decode("utf-8-sig", errors="strict"))
-    except (UnicodeError, json.JSONDecodeError):
-        fail("v2_external_receipt", "External receipt must be UTF-8 JSON")
-    if not isinstance(document, dict):
-        fail("v2_external_receipt", "External receipt must be an object")
-    digest_value = hashlib.sha256(canonical(document).encode("utf-8")).hexdigest()
-    artifact_path = None
-    artifact_created = False
-    try:
-        with project.transaction():
-            artifact_path, stored_digest = project.artifact("EXT-" + digest_value[:24], document)
-            artifact_created = True
-            run_row = {
-                "id": "RUN2-EXT-" + digest_value[:24],
-                "schema": 2,
-                "campaign_id": campaign_id,
-                "hypothesis_id": hypothesis_id,
-                "recipe_id": None,
-                "mode": "observe",
-                "status": "evaluated",
-                "provider": text(args.get("provider", "local_script"), "provider", maximum=64),
-                "verification_level": "unverified_external",
-                "evidence_ids": [],
-                "external_receipt": {"artifact_path": artifact_path, "sha256": stored_digest,
-                                     "source_path": str(path)},
-                "evaluation": {"outcome": "unverified", "finding_allowed": False,
-                               "limitations": ["Local script output is provenance, not managed execution or proof."]},
-                "effect": {"kind": "unknown", "unknown": True, "reconciled": False},
-                "created_at": utc_now(),
-                "updated_at": utc_now(),
-            }
-            repository.add("run", run_row, immutable=False)
-    except BaseException:
-        # SQLite rolls back the run/index writes.  Remove only the artifact this
-        # attempt created; a pre-existing content-addressed artifact is untouched.
-        if artifact_created and artifact_path:
-            try:
-                (project.base / artifact_path).unlink()
-            except FileNotFoundError:
-                pass
-        raise
-    return {"run": run_row, "usable_for_confirmation": False,
+    provider = text(args.get("provider", "local_script"), "provider", maximum=64)
+    path, document, digest, raw_digest, size = _read_receipt(args["path"])
+    association = [campaign_id, hypothesis_id, provider, digest]
+    identity = stable_id("RUN2-EXT", association)
+    artifact_id = "EXT-" + digest[:24]
+    artifact_path = "evidence/" + artifact_id + ".json"
+    artifact = contained(project.base / artifact_path, project.base)
+    material = {"artifact_path": artifact_path, "sha256": digest}
+    with project.transaction():
+        run_row = repository.get("run", identity, required=False)
+        if run_row is None:
+            legacy = repository.get("run", "RUN2-EXT-" + digest[:24], required=False)
+            if legacy and [legacy.get(k) for k in ("campaign_id", "hypothesis_id", "provider")] == association[:3]:
+                run_row = legacy
+        reused = run_row is not None
+        if reused:
+            receipt = run_row.get("external_receipt") or {}
+            if (run_row.get("verification_level") != "unverified_external" or
+                    any(receipt.get(k) != v for k, v in material.items())):
+                raise EngineError("material_changed", "The saved external receipt no longer matches its material")
+        created = False
+        try:
+            if reused or artifact.exists():
+                project.read_artifact(material)
+            else:
+                project.artifact(artifact_id, document)
+                created = True
+            if not reused:
+                stamp = utc_now()
+                run_row = {
+                    "id": identity, "schema": 2, "campaign_id": campaign_id, "hypothesis_id": hypothesis_id,
+                    "recipe_id": None, "mode": "observe", "status": "evaluated", "provider": provider,
+                    "verification_level": "unverified_external", "evidence_ids": [],
+                    "external_receipt": {**material, "source_path": str(path)},
+                    "evaluation": {"outcome": "unverified", "finding_allowed": False,
+                                   "limitations": ["Local script output is provenance, not managed execution or proof."]},
+                    "effect": {"kind": "unknown", "unknown": True, "reconciled": False},
+                    "created_at": stamp, "updated_at": stamp,
+                }
+                repository.add("run", run_row, create_only=True)
+            source_id = stable_id("ERS", [run_row["id"], raw_digest])
+            if project.get("external_result_source", source_id, required=False) is None:
+                project.put("external_result_source", {"id": source_id, "run_id": run_row["id"],
+                            "source_sha256": raw_digest, "size_bytes": size}, create_only=True)
+        except BaseException:
+            # Compensate while the database writer lock still excludes another importer.
+            if created:
+                artifact.unlink(missing_ok=True)
+            raise
+    return {"run": run_row, "reused": reused, "source_sha256": raw_digest, "usable_for_confirmation": False,
             "notice": "Preserved as an unverified external receipt. Reconcile actual effects before any new write; this never becomes a managed finding."}
 
 

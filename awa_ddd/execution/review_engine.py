@@ -19,7 +19,7 @@ from ..domain.receipt import (
     target_build_dependency,
 )
 from ..domain.repository import Repository
-from ..domain.review import public_view as review_public
+from ..domain.review import WEAK_PROOF_SCOPES, public_view as review_public
 from ..domain.test_run import public_view as run_public
 from ..domain.hypothesis import transition
 
@@ -474,6 +474,12 @@ def accept(project, args):
             fingerprint=receipt["material_sha256"],
             metadata={"material_id": receipt["material_id"]},
         ))
+    accepted_scopes = set(contract["proof_scope"]["accepted"])
+    default_severity = (
+        "info"
+        if accepted_scopes.issubset(WEAK_PROOF_SCOPES)
+        else "medium"
+    )
     proof_receipt = new_proof_receipt(
         campaign_id=campaign["id"],
         hypothesis_id=hypothesis["id"],
@@ -492,7 +498,7 @@ def accept(project, args):
         campaign_id=campaign["id"],
         hypothesis_id=hypothesis["id"], run_id=run_row["id"], review_id=contract["id"],
         proof_receipt_id=proof_receipt["id"],
-        mode="reviewed", severity=args.get("severity") or "medium",
+        mode="reviewed", severity=args.get("severity") or default_severity,
         title=args.get("title") or f"Reviewed: {hypothesis['security_property']}",
         category=hypothesis["family"], impact=args.get("impact") or "Reviewed detection accepted under a bounded proof scope.",
         remediation=args.get("remediation") or "Apply the mechanism-specific fix and re-test.",

@@ -1,6 +1,7 @@
 """Regression coverage for strict V2 proof binding and fenced fixtures."""
 from __future__ import annotations
 
+import importlib
 import threading
 import unittest
 from unittest.mock import patch
@@ -12,6 +13,8 @@ from awa_ddd.domain.repository import Repository
 from awa_ddd.domain.test_recipe import render
 from awa_ddd.execution import fixtures, oracle_profiles, recipe_builder, review_engine, test_runner
 from awa_ddd.store import EngineError
+
+report_matrix = importlib.import_module("awa_ddd.reporting.matrix")
 
 
 class PersistedRunVerifyTests(unittest.TestCase):
@@ -435,12 +438,20 @@ class GenericReviewChannelTests(unittest.TestCase):
         self.assertFalse(result["machine_proof"])
         self.assertFalse(result["reviewer_independent"])
         self.assertEqual("reviewed", result["finding"]["mode"])
+        self.assertEqual("info", result["finding"]["severity"])
         self.assertEqual("attack", result["review"]["observation"]["actual"])
         self.assertEqual("current_run_evidence", result["review"]["source_trust"]["kind"])
         self.assertEqual("verified", result["review"]["source_trust"]["trust"])
         self.assertEqual(
             self.run["run"]["evidence_ids"][1],
             result["review"]["observation"]["evidence_id"])
+        public = report_matrix.matrix(
+            self.project, {"campaign_id": self.campaign_id})
+        self.assertEqual(1, public["finding_summary"]["by_class"]["observation"])
+        self.assertEqual(
+            "observation", public["findings"][0]["finding_class"])
+        self.assertEqual(
+            "info", public["findings"][0]["effective_severity_cap"])
 
     def test_generic_reviewer_and_actual_injection_are_rejected(self):
         for reviewer in (

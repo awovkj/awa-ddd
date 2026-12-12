@@ -199,6 +199,7 @@ class Project:
         config = json.loads(row[0]) if row else {}
         if config:
             config.setdefault("assessment_mode", "assessment")
+            config.setdefault("exclude_status", "legacy_unknown")
         return config
 
     def set_config(self, config):
@@ -435,7 +436,8 @@ class Project:
     IMMUTABLE_KINDS = {"evidence", "decision", "finding_revision", "checkpoint", "closure_review", "finalization", "src_stop",
                        "integration_import", "discovery_snapshot", "discovery_item", "applicability_receipt", "review_proof_receipt",
                        "completion_acceptance", "frontier_receipt", "execution_dispatch", "execution_reconciliation", "material",
-                       "storage_migration", "migration_quarantine", "legacy_unverified"}
+                       "storage_migration", "migration_quarantine", "legacy_unverified",
+                       "external_report_payload", "external_report_origin"}
 
     def put(self, kind, record, create_only=False):
         self._require_writable()

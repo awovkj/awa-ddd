@@ -567,7 +567,8 @@ if (!mainFailure) try {
     ...['__init__', '__main__', 'store', 'engine', 'scope', 'transport', 'assessment', 'scenario',
       'discovery', 'source_inventory', 'importers', 'reporting_legacy', 'candidates', 'lineage', 'browser', 'browser_policy', 'external', 'contracts', 'continuation',
       'mcp_http', 'tscanplus',
-      'workflow', 'runtime', 'wsl_runner', 'inputs', 'completeness', 'reproduction', 'publication',
+      'workflow', 'runtime', 'wsl_runner', 'inputs', 'completeness', 'reproduction', 'publication', 'report_privacy', 'report_artifacts',
+      'lifecycle', 'derivation',
       'parameter_coverage', 'oracle_contracts', 'assessment_hints', 'reconnaissance', 'recon_parsing',
       'assessment_preparation', 'finding_binding', 'security_hypotheses', 'v2api', 'assessment_mode', 'integration',
       'engagement', 'discovery_manifest', 'upgrade_api', 'outbound_policy'].map(module => `awa_ddd/${module}.py`),
@@ -579,7 +580,7 @@ if (!mainFailure) try {
     ...['__init__', 'test_runner', 'browser_provider', 'external_provider', 'capabilities', 'fixtures',
       'oracle_profiles', 'recipe_builder', 'review_engine', 'fixture_api', 'proof_verifier',
       'provider_job', 'managed_transport', 'environment', 'reachability'].map(module => `awa_ddd/execution/${module}.py`),
-    'awa_ddd/reporting/__init__.py', 'awa_ddd/reporting/matrix.py', 'awa_ddd/reporting/claim_lint.py',
+    'awa_ddd/reporting/__init__.py', 'awa_ddd/reporting/matrix.py', 'awa_ddd/reporting/claim_lint.py', 'awa_ddd/reporting/external_reports.py',
     'awa_ddd/resources/__init__.py', 'awa_ddd/resources/techniques/__init__.py',
     ...bundledResources.keys()];
   for (const file of required) assert.ok(files.has(file), `Release is missing ${file}`);

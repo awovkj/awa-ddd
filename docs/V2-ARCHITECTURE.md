@@ -33,7 +33,7 @@ Campaign
 | 规划 | `awa_ddd/planning/` | `route_parser` 静态路由解析；`known_cases` 三轨导入；`hypotheses` 12 族/字段语义/needs_consumer；`scheduler` 公平轮转/attempt 冷却/lease；`coverage` 五维矩阵；`campaign` 生命周期；`migration` legacy 投影；`techniques/` 为 reviewed 包加载与路由 |
 | 执行 | `awa_ddd/execution/` | `recipe_builder`、`test_runner`、`oracle_profiles`、`review_engine`、`fixtures`、`fixture_api`、`capabilities`、`browser_provider`、`external_provider`，另增 `proof_verifier`、`provider_job`、`managed_transport`、`environment`、`reachability` |
 | 报告 | `awa_ddd/reporting/` | `matrix.py` 五维矩阵/中文报告；`claim_lint.py` 为 draft/final 共用的声明门禁；`__init__.py` 兼容旧 `reporting.py` 全部导出（原文件保留为 `reporting_legacy.py`） |
-| 工具面 | `awa_ddd/v2api.py` + `contracts.py` | v2 动作 dispatch；V1 90 个动作保留 |
+| 工具面 | `awa_ddd/v2api.py` + `contracts.py` | v2 动作 dispatch 与 V1/V2 共享动作契约 |
 | Node | `src/actions.mjs`、`src/tools.mjs` | `assessmentModel:v1` 注册 10 组旧工具；`assessmentModel:v2` 注册 6 组 v2 工具 |
 
 ## 4. 工具面
@@ -46,10 +46,10 @@ v2 模式（`assessmentModel: "v2"`）注册六组：
 | `awa_recon` | `recon.snapshot/import/routes/hypotheses/capabilities` |
 | `awa_test` | `test.run/run_browser/run_scenario/run_external/record_external/inspect`、`test.fixture_create/verify/lease/inspect/readback/cleanup`、`execution.reconcile` |
 | `awa_review` | `review.evidence/finding/bind/disposition` |
-| `awa_report` | `report.matrix/build/compare/artifact` |
-| `awa_admin` | 旧 project/identity/resource/help 动作 |
+| `awa_report` | `report.matrix/build/compare/artifact`、`report.claim_check/external_import/external_list/external_withdraw` |
+| `awa_admin` | 项目、身份、资源和帮助，以及 `assessment.bootstrap`、`assessment.phase_status`、`project.derive`、`host.status` |
 
-默认 `v1` 提供 10 组 90 个动作；v2 为六组 68 个动作，与 V1 共享 37 个，并集 121 个。v2 动作在 Python `ALL_CONTRACTS` 校验；`action.help` 默认返回 v1 目录，`action.help {catalog:"v2"}` 返回六组目录。旧项目不需要重新创建。
+默认 `v1` 提供 10 组 98 个动作。v2 为六组 76 个动作，与 V1 共享 45 个，并集 129 个。宿主 `action.help` 默认使用当前模型的目录，Python CLI 省略 `catalog` 时使用 v1。按名称查询其他目录独有的动作时，`available_in_catalog` 为 `false`。
 
 ## 5. Proof profile（对 R01 的落地）
 
@@ -82,3 +82,8 @@ v2 模式（`assessmentModel: "v2"`）注册六组：
 - `browser_provider` 的 XSS 评估要求实际保存的 visit/evidence；没有宿主 Playwright 时保持 blocked，不伪造。
 - `race`、`token_lifecycle`、异步 OAST 的 proof profile 已定义；执行器仍按有界 HTTP/scenario 能力执行，未实现完整并行屏障或 collector。
 - 真实 A/B 盲测需要在固定靶场状态、账号/订单/验证码状态下独立运行；当前仓库只提供离线契约与回归测试，不能据此声称召回率。
+- `assessment.phase_status` 的 `phase`、`gate_status` 与 `blockers` 是调用方声明并持久化的元数据投影。动作只校验单步推进、空 blockers 和 CAS 修订号，不计算实际 P0-P8 门禁，也不阻止后续项目动作；`execution_armed` 固定为 `false`。
+- `report.external_withdraw` 只更新外部报告索引与修订历史，独立于 Finding 生命周期。撤回文稿不会自动撤回或修改任何 Finding，仍需按证据重新研判。
+- 宿主 shell 与网络出口没有强制拦截。`host.status` 固定报告 `host_shell_guard_unavailable`，`out_of_band_requests` 为 `null`，因此项目账本无法证明不存在带外请求。
+- 本轮离线回归未验收真实 DSH Desktop、真实 Kali WSL2、宿主 Playwright MCP 或活动外部 Provider 集成。现有结果来自 mock、契约和本地 fixture，不等于这些宿主环境或真实服务已可用。
+- 隐私与绝对声明检查是有限规则集，不能证明自由文本中不存在全部 PII、敏感业务语义或错误的绝对结论。

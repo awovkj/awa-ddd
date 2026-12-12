@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, quote, urlencode
 from awa_ddd import engine, workflow
 from awa_ddd.assessment import evaluate, record_finding
 from awa_ddd.reporting import build_report, safe_text
-from awa_ddd.store import Project, now
+from awa_ddd.store import EngineError, Project, now
 
 
 def observed(url, method, headers, body, timeout, max_bytes, *, response=None, status=200):
@@ -364,20 +364,16 @@ class ReportReproductionTests(unittest.TestCase):
         self.assertTrue(body["auth_token"].startswith("<AWA_"))
         self.assertIn("状态变更", text)
 
-    def test_xml_keeps_captured_payload_bytes_and_body_file_command(self):
+    def test_xml_with_dtd_is_refused_while_original_private_evidence_is_retained(self):
         xml = '<?xml version="1.0" encoding="UTF-8"?>\r\n<!DOCTYPE products [<!ENTITY x SYSTEM "file:///etc/hostname">]>\r\n<products><name>&x;</name></products>'
         evidence = self.write("/import", xml.encode("utf-8"), "application/xml", response={"name": "fixture-host"})
-        finding = self.finding([evidence["id"]], category="XML External Entity (XXE)")
-        result, folder, summary, _ = self.report()
-        step = summary["reproduction"][finding["id"]]["steps"][0]
-        self.assertEqual(xml.encode("utf-8"), (folder / step["body_file"]).read_bytes())
-        self.assertFalse(step["body_redacted"])
-        self.assertIn("--data-binary", step["curl"]["posix"])
-        self.assertIn("file:///etc/hostname", step["request_body_excerpt"])
-        request = (folder / step["request_file"]).read_bytes().decode("utf-8")
-        self.assertEqual(xml, request.split("\r\n\r\n", 1)[1])
-        self.assertEqual(request, step["http_request"])
-        self.assertIn("```http\n" + request + "\n```", Path(result["report"]).read_bytes().decode("utf-8"))
+        self.finding([evidence["id"]], category="XML External Entity (XXE)")
+        with self.assertRaises(EngineError) as error:
+            self.report()
+        self.assertEqual("report_material", error.exception.code)
+        self.assertFalse((self.root / "reports").exists())
+        original = self.project.read_artifact(evidence)
+        self.assertEqual(xml.encode("utf-8"), base64.b64decode(original["request"]["body_base64"]))
 
     def test_bare_bearer_and_cookie_subtokens_in_prose_are_context_redacted(self):
         engine.add_actor(self.project, {"actor_id": "alice", "subject": "alice"})

@@ -17,7 +17,7 @@ import time
 from .store import EngineError, canonical, now
 
 NAME = "v1_queries"
-VERSION = 1
+VERSION = 2
 
 
 def _config_hash(project):

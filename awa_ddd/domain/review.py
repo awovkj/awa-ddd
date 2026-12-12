@@ -16,6 +16,11 @@ PROOF_SCOPES = {
     "parser_identification", "unsafe_type_instantiation", "bounded_side_effect",
     "upload_path_escape", "business_logic", "information_exposure", "other",
 }
+WEAK_PROOF_SCOPES = {
+    "semantic_refutation",
+    "parser_identification",
+    "other",
+}
 REVIEWER_TYPES = {"human_independent", "analyst_recorded", "agent_recorded"}
 CONSUMER_TYPES = {"http_json", "html", "browser_runtime", "business_state", "http_error"}
 SOURCE_TRUST = {"verified", "declared", "unverified"}

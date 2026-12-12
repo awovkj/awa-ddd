@@ -38,6 +38,8 @@ _PATH_FIELDS = {
     "surface.import": ("path",),
     "project.import_pentest": ("source_path",),
     "report.build": ("output_dir",),
+    "report.claim_check": ("path",),
+    "report.external_import": ("path",),
     "identity.session": ("headers_file",),
     "http.capture": ("body_file",),
     "http.preflight": ("body_file",),

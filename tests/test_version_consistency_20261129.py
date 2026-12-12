@@ -11,13 +11,23 @@ import unittest
 from pathlib import Path
 
 from awa_ddd import __version__
-from awa_ddd.contracts import ALL_CONTRACTS, CONTRACTS, GROUPS, V2_GROUPS
+from awa_ddd.contracts import ALL_CONTRACTS, CONTRACTS, GROUPS, V2_GROUPS, action_help
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class VersionConsistencyTests(unittest.TestCase):
+    def test_named_help_matches_the_visible_group_in_each_catalog(self):
+        for catalog, groups in (("v1", GROUPS), ("v2", V2_GROUPS)):
+            for group, names in groups.items():
+                for name in names:
+                    help_data = action_help({"catalog": catalog, "name": name})
+                    self.assertEqual(group, help_data["group"], (catalog, name))
+                    self.assertEqual(1 if catalog == "v1" else 2, help_data["contract_version"])
+                    self.assertTrue(help_data["available_in_catalog"])
+        self.assertFalse(action_help({"catalog": "v1", "name": "report.matrix"})["available_in_catalog"])
+
     def test_all_package_manifests_share_one_version(self):
         package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
         lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
@@ -46,7 +56,8 @@ class VersionConsistencyTests(unittest.TestCase):
         v2_total = len({action for names in V2_GROUPS.values() for action in names})
         self.assertIn(str(v1_total) + " 个动作", readme)
         self.assertIn(str(v1_total) + " 个 V1 动作", readme)
-        self.assertEqual(set(ALL_CONTRACTS), set(GROUPS) and {a for names in GROUPS.values() for a in names} | {a for names in V2_GROUPS.values() for a in names})
+        catalog_actions = {action for groups in (GROUPS, V2_GROUPS) for names in groups.values() for action in names}
+        self.assertEqual(set(ALL_CONTRACTS), catalog_actions)
         self.assertEqual(len(CONTRACTS), v1_total)
 
     def test_v2_surface_matches_the_node_action_catalog(self):

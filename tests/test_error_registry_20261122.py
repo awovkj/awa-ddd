@@ -298,13 +298,11 @@ class ErrorRegistryTest(unittest.TestCase):
         cls.dynamic = _audit_dynamic_validators()
 
     def test_publication_partitions_remain_auditable(self):
-        # +3 for the finding_class / finding_evidence_required / finding_severity_cap
-        # codes that let non-family hardening findings close instead of deadlocking.
-        self.assertEqual(362, len(_PUBLICATION_S1_ERROR_CODES))
+        self.assertEqual(366, len(_PUBLICATION_S1_ERROR_CODES))
         self.assertEqual(221, len(_PUBLICATION_S2_ERROR_CODES))
-        self.assertEqual(21, len(_PUBLICATION_S3_ERROR_CODES))
+        self.assertEqual(23, len(_PUBLICATION_S3_ERROR_CODES))
         self.assertEqual(
-            602,
+            608,
             len(
                 _PUBLICATION_S1_ERROR_CODES
                 | _PUBLICATION_S2_ERROR_CODES
@@ -313,9 +311,9 @@ class ErrorRegistryTest(unittest.TestCase):
         )
 
     def test_literal_error_constructors_are_registered(self):
-        self.assertEqual(1819, self.constructions.call_count)
-        self.assertEqual(1792, self.constructions.resolved_call_count)
-        self.assertEqual(574, len(self.constructions.codes))
+        self.assertEqual(1910, self.constructions.call_count)
+        self.assertEqual(1880, self.constructions.resolved_call_count)
+        self.assertEqual(580, len(self.constructions.codes))
         self.assertEqual(set(), self.constructions.codes - STATIC_ERROR_CODES)
 
     def test_only_three_common_parameter_forwards_are_unresolved(self):

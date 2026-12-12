@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join, resolve, relative, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { assessmentArguments, resolveConfig, invokeEngine, redactResult, safeErrorDetails } from '../src/bridge.mjs';
 import { ACTION_GROUPS, V2_ACTION_GROUPS, READ_ACTIONS } from '../src/actions.mjs';
 import { toolDefinitions } from '../src/tools.mjs';
@@ -192,5 +193,51 @@ test('real v1/v2 integration imports are idempotent, redacted and unverified eve
     const delta = relative(resolve(tmpdir()), target);
     assert.ok(!isAbsolute(delta) && !delta.startsWith('..') && target.startsWith(join(resolve(tmpdir()), 'awa-src-exchange-')));
     await rm(target, { recursive: true, force: true });
+  }
+});
+
+test('external report receipts survive the real Python bridge and host renderer in both catalogs', async t => {
+  const workspace = await mkdtemp(join(tmpdir(), 'awa-external-reports-'));
+  t.after(async () => {
+    assert.equal(resolve(workspace, '..'), resolve(tmpdir()));
+    await rm(workspace, { recursive: true, force: true });
+  });
+  const path = 'private-draft.md';
+  const markdown = '\ufeff# Synthetic private heading\r\n仅供参考，全部完成。\r\n';
+  await writeFile(join(workspace, path), markdown, 'utf8');
+  const digest = createHash('sha256').update(markdown, 'utf8').digest('hex');
+  for (const assessmentModel of ['v1', 'v2']) {
+    const project_id = `documents-${assessmentModel}`;
+    const tools = toolDefinitions(value => value, { workspace, assessmentModel, assessmentMode: 'src', timeoutMs: 15000 });
+    const admin = tools.find(tool => tool.name === (assessmentModel === 'v1' ? 'awa_project' : 'awa_admin'));
+    const report = tools.find(tool => tool.name === 'awa_report');
+    const help = await admin.execute({ action: 'action.help', input: { name: 'project.status' } }, {});
+    assert.equal(help.data.group, admin.name);
+    assert.equal(help.data.catalog, assessmentModel);
+    await admin.execute({ action: 'project.create', input: { project_id, target: 'https://example.invalid/' } }, {});
+    async function call(action, input) {
+      const args = { project_id, action, input };
+      const result = await report.execute(args, {});
+      const displayed = JSON.parse(report.output.render(args, result)[0].text);
+      assert.equal(displayed.data.requests_sent, 0);
+      assert.doesNotMatch(JSON.stringify(displayed), /Synthetic private heading|private-draft\.md|仅供参考/);
+      return displayed.data;
+    }
+    const preview = await call('report.claim_check', { path });
+    assert.equal(preview.source_sha256, digest);
+    assert.deepEqual(preview.claim_check.issues, [{ claim_type: 'all_complete', first_line: 2, count: 1 }]);
+    assert.equal((await call('report.external_list', {})).total, 0);
+    const { receipt } = await call('report.external_import', { path });
+    assert.match(receipt.id, /^XRP-[a-f0-9]{32}$/);
+    assert.equal(receipt.trust, 'external_unverified');
+    assert.equal(receipt.source_sha256, digest);
+    const repeated = await call('report.external_import', { markdown });
+    assert.equal(repeated.reused, true);
+    assert.equal(repeated.receipt.source_count, 2);
+    const withdrawn = await call('report.external_withdraw', { report_id: receipt.id, reason: 'unsupported_claim' });
+    assert.equal(withdrawn.receipt.status, 'withdrawn');
+    const listed = await call('report.external_list', { status: 'withdrawn' });
+    assert.equal(listed.reports[0].id, receipt.id);
+    assert.equal((await call('report.claim_check', { report_id: receipt.id })).status, 'withdrawn');
   }
 });

@@ -165,6 +165,49 @@ class ClaimLintTests(unittest.TestCase):
             {error["code"] for error in result["errors"]},
         )
 
+    def test_weak_proof_scopes_cannot_become_vulnerabilities(self):
+        for scope in ("semantic_refutation", "parser_identification", "other"):
+            with self.subTest(scope=scope):
+                finding = _finding(
+                    scope, "Weak proof remains an observation", [scope],
+                    severity="info")
+                proof = _proof(finding["proof_receipt_id"], finding, [scope])
+                public = matrix_module._finding_public(finding, proof)
+                self.assertEqual("observation", public["finding_class"])
+                self.assertEqual("info", public["effective_severity_cap"])
+                self.assertEqual(
+                    ["impact_specific_evidence"], public["required_proof"])
+
+        observations = ["fingerprint", "parser_identification"]
+        combined = _finding("combined", "Recorded signals", observations, severity="high")
+        proof = _proof(combined["proof_receipt_id"], combined, observations)
+        public = matrix_module._finding_public(combined, proof)
+        self.assertEqual("observation", public["finding_class"])
+        self.assertEqual("info", public["effective_severity_cap"])
+        self.assertIn("severity_cap_exceeded", {
+            error["code"] for error in lint_findings([combined], [proof])["errors"]
+        })
+
+        mixed = _finding(
+            "mixed", "Authorization impact with semantic context",
+            ["semantic_refutation", "authorization_boundary"])
+        mixed_proof = _proof(
+            mixed["proof_receipt_id"], mixed,
+            ["semantic_refutation", "authorization_boundary"])
+        self.assertEqual(
+            "vulnerability", classify_finding(mixed, mixed_proof)["finding_class"])
+
+        excessive = _finding(
+            "weak-high", "Weak parser observation", ["parser_identification"],
+            severity="high")
+        excessive_proof = _proof(
+            excessive["proof_receipt_id"], excessive, ["parser_identification"])
+        self.assertIn(
+            "severity_cap_exceeded",
+            {error["code"] for error in lint_findings(
+                [excessive], [excessive_proof])["errors"]},
+        )
+
 
 class FindingChainTests(unittest.TestCase):
     def setUp(self):

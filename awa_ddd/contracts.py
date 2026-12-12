@@ -8,6 +8,7 @@ from .store import EngineError
 
 GROUPS = {
     "awa_project": ["project.create", "project.list", "project.status", "project.update", "project.workbench",
+                    "project.derive", "host.status",
                     "engagement.directive", "project.migrate", "project.rollback", "project.projection",
                     "project.import_pentest", "integration.import", "integration.export", "action.help"],
     "awa_surface": ["surface.import", "surface.sources", "surface.register", "surface.declare_consumer", "surface.list", "surface.inspect", "surface.batch", "surface.recon", "recon.manifest", "recon.techniques"],
@@ -19,11 +20,13 @@ GROUPS = {
     "awa_execute": ["http.capture", "http.preflight", "transport.preflight", "transport.capture",
                     "provider.job_prepare", "provider.job_run", "provider.job_inspect", "provider.job_reconcile",
                     "scenario.run", "scenario.preflight", "run.inspect", "run.recover", "execution.reconcile"],
-    "awa_assess": ["assessment.prepare", "assessment.evaluate", "assessment.batch", "finding.record", "finding.bind", "finding.list", "finding.update", "evidence.inspect"],
+    "awa_assess": ["assessment.bootstrap", "assessment.phase_status",
+                   "assessment.prepare", "assessment.evaluate", "assessment.batch", "finding.record", "finding.bind", "finding.list", "finding.update", "evidence.inspect"],
     "awa_external": ["tool.probe", "tool.sqlmap", "tool.yakit_replay", "tool.tscanplus_request", "tool.tscanplus_results", "tool.tscanplus_summary", "tool.tscanplus_routes", "tool.tscanplus_ingest", "tool.inspect", "tool.artifact", "runtime.probe", "environment_probe", "environment_connect", "environment_verify", "environment_disconnect"],
-    "awa_report": ["report.build", "report.coverage", "report.artifact"],
+    "awa_report": ["report.build", "report.coverage", "report.artifact", "report.claim_check",
+                   "report.external_import", "report.external_list", "report.external_withdraw"],
 }
-NO_PROJECT = {"project.create", "project.list", "action.help", "runtime.probe"}
+NO_PROJECT = {"project.create", "project.list", "assessment.bootstrap", "action.help", "runtime.probe"}
 MAX_JSON_DEPTH = 64
 MAX_JSON_NODES = 100000
 
@@ -92,7 +95,45 @@ BROWSER_TESTING_NOTES = (
     "Prefer actual host Playwright MCP discovery/navigation/snapshots/necessary interactions and save real outputs with browser.import_mcp. Only native fallback probes locally first; local unavailability does not negate host MCP. Scope, identity, write authorization and test-resource boundaries remain unchanged. Imported MCP observations do not bind session/actor or replace authenticated XSS typed closure.",
 )
 CONTRACTS = {
-    "project.create": _entry(("project_id", "target"), {"scope": "array of authorized HTTP(S) URL prefixes; default target", "exclude": "excluded URL prefixes", "allow_mutation": "boolean; default false", "assessment_mode": "assessment (default) | src; immutable project execution policy; SRC denies writes/external active adapters/scenarios and stops the operation after direct proof", "coverage_policy": "subject (default) | legacy; subject collapses duplicate ledger actors for the same real account and same credential context during planning"}),
+    "project.create": _entry(("project_id", "target"), {"scope": "array of authorized HTTP(S) URL prefixes; default target", "exclude": "excluded URL prefixes", "allow_mutation": "boolean; default false", "assessment_mode": "assessment (default) | src; immutable project execution policy; SRC denies writes/external active adapters/scenarios and stops the operation after direct proof", "assessment_model": "optional v1 | v2; persisted model selection for this project", "coverage_policy": "subject (default) | legacy; subject collapses duplicate ledger actors for the same real account and same credential context during planning"}),
+    "assessment.bootstrap": _entry(("project_id", "host_session_id"), {
+        "target": "required only when creating a new project; omitted when resuming an existing project",
+        "scope": "authorized HTTP(S) URL prefixes for a new project",
+        "exclude": "excluded URL prefixes for a new project",
+        "allow_mutation": "false only when supplied; offline bootstrap creates projects with target writes disabled",
+        "assessment_model": "optional v1 | v2 when creating the project",
+        "host_session_id": "injected by the native host from the calling session; model input cannot select the identity",
+        "assessment_mode": "assessment (default) | src; must match the bound host session",
+        "required_assessment_mode": "optional transport-derived expected session mode",
+        "coverage_policy": "subject (default) | legacy",
+    }, notes=(
+        "Offline P0 lifecycle binding. New projects are fully initialized in a private staging directory and atomically published; existing projects are bound in place without changing business facts.",
+        "The stored session identifier is a SHA-256 digest. Resume using the project ID without creation fields. A changed session or a new binding on a rolled-back project is rejected. No target requests are sent.",
+    )),
+    "assessment.phase_status": _entry(fields={
+        "mode": "status (default) | transition",
+        "expected_revision": "required for transition; exact current lifecycle revision",
+        "to_phase": "required for transition; exactly the next P0..P8 phase",
+        "reason": "required bounded transition reason",
+        "operator": "required bounded recorded operator identity",
+        "gate_status": "pending | ready | blocked; transition requires ready",
+        "blockers": "bounded stable blocker-code array; transition requires an empty array",
+    }, notes=(
+        "status is read-only and writes no event or metadata. transition advances one phase only and uses an exact revision check.",
+        "The caller declares gate_status and blockers. A stale revision, skipped phase or blocked gate records a private failure event. Phase metadata grants no execution or finalization authority.",
+    )),
+    "project.derive": _entry(("child_project_id", "target", "scope", "reason", "expected_parent_revision"), {
+        "exclude": "excluded URL prefixes",
+        "assessment_mode": "not accepted; the child inherits the parent mode",
+        "coverage_policy": "not accepted; the child inherits the parent policy",
+    }, notes=(
+        "Creates an offline child project for a narrower scope while retaining a parent revision receipt. The child always starts with allow_mutation:false and inherits no operations, evidence, findings, runs, sessions or resources.",
+        "The target must remain inside both the parent scope and the derived child scope, and must not match any inherited or child exclusion. A child target may be narrower than the parent target. Every child scope rule must remain inside the parent scope. Caller-supplied approval text cannot expand target authorization.",
+        "Parent and child use separate databases. Retry the same derivation after interruption. The deriving session binds the child after the parent receipt is committed. The reason stays in the private project ledgers.",
+    )),
+    "host.status": _entry(notes=(
+        "Read-only local host capability report. It always exposes host_shell_guard_unavailable, reports out-of-band requests as unknown, and sets catalog_verified:false. It sends no target request.",
+    )),
     "project.list": _entry(notes=("Local project names only. Does not create or inspect target traffic.",)),
     "project.status": _entry(fields={"offset": "entity page offset; default 0", "limit": "integer 1..100; default 10",
                                      **METHOD_PAGINATION}, notes=("Bounded overview. Use plan.next, surface.list and finding.list for inventory pages.",)),
@@ -105,7 +146,7 @@ CONTRACTS = {
         "expected_revision": "optimistic concurrency revision",
         "change_reason": "bounded reason for the new directive revision",
     }, notes=("Versioned user objective and exclusions. Scope cannot be widened and project exclusions cannot be removed through this action. Excluded work remains visible in reports and does not create executable/continuation tasks.",)),
-    "project.update": _entry(fields={"allow_mutation": "boolean; cannot be true for SRC", "exclude": "excluded prefixes", "assessment_mode": "cannot change the persisted project mode", "coverage_policy": "legacy | subject; changes only future planning and never deletes historical evidence"}, notes=("Does not silently widen project scope or change assessment_mode. Unknown fields are rejected with unsupported_fields; scope/objective changes require an explicit derived project, never a success-shaped no-op.",)),
+    "project.update": _entry(fields={"allow_mutation": "boolean; cannot be true for SRC", "exclude": "excluded prefixes; existing rules may be retained or added, never removed", "assessment_mode": "cannot change the persisted project mode", "coverage_policy": "legacy | subject; changes only future planning and never deletes historical evidence"}, notes=("Does not silently widen project scope or change assessment_mode. Existing exclusions are append-only; removing one is rejected with next_action:project.derive. Unknown fields are rejected with unsupported_fields; scope/objective changes require an explicit project.derive, never a success-shaped no-op.",)),
     "project.migrate": _entry(fields={
         "mode": "dry_run (default) | apply",
     }, notes=(
@@ -126,7 +167,7 @@ CONTRACTS = {
         "Stable engagement/external candidate identities are idempotent. Changing their URL or method is a conflict; link exact operations independently before review.",)),
     "integration.export": _entry(fields={"import_id": "optional exact prior import receipt", **PAGINATION}, notes=(
         "Zero target traffic. Export current linked candidate decisions/findings as redacted metadata and evidence hashes. Only independently revalidated local machine proof is marked usable_for_confirmation; imported confirmations and analyst text cannot acquire this authority.",)),
-    "action.help": _entry(fields={"name": "exact action name; omit for grouped catalog"}, notes=("Requires no project. This catalog is documentation, not an authorization or execution signal.",)),
+    "action.help": _entry(fields={"name": "exact action name; omit for grouped catalog", "catalog": "v1 or v2; defaults to the host model"}, notes=("Requires no project. This catalog is documentation, not an authorization or execution signal.",)),
     "surface.import": _entry(("path", "format"), {"path": "local UTF-8 input file; omit when applying an exact saved snapshot_id",
         "format": "openapi | har | javascript | artex | sarif", "base_url": "explicit base URL for relative hints",
         "mode": "preview | apply (default apply); preview saves only source inventory, without registration or target requests",
@@ -350,6 +391,16 @@ CONTRACTS = {
     "report.build": _entry(fields={"output_dir": "optional plain local directory", "stage": "draft (default) | final", "finalization_id": "required with stage:final, from a current exhaustion-only plan.finalize; invalid with draft", "profile": "full/technical (default) | executive | both | repro; executive emits a compact decision summary and omits the large reproduction appendix; both writes report.md plus executive.md"}, notes=("Chinese evidence-backed report with complete redacted HTTP request packets for Yakit/Burp, matching HTTP/body files, bounded SQL commands for current database/user metadata, manifest digests and explicit assessment limitations. Draft success does not authorize stopping. Final stage accepts only a current completed evidence-bound exhaustion record with zero remaining work, checking the gate before creating files. Partial work, blockers and actual user/host interruptions are exported as draft progress, never automatic final-partial delivery. Returns completion/continuation before artifact paths. Replace credential/test-resource placeholders before manual authorized replay; report generation sends no requests.",)),
     "report.coverage": _entry(fields={**PAGINATION, **METHOD_PAGINATION},
                               notes=("Same bounded evaluator projection and pagination as plan.list.",)),
+    "report.claim_check": _entry(fields={"markdown": "UTF-8 Markdown text", "path": "local .md/.markdown file in this workspace",
+                                         "report_id": "previously registered external report ID"},
+        notes=("Choose one source, up to 1 MiB. Returns a raw-byte SHA-256 and claim counts by type and first line. External material always retains external_unverified trust.",)),
+    "report.external_import": _entry(fields={"markdown": "UTF-8 Markdown text", "path": "local .md/.markdown file in this workspace",
+                                              "supersedes": "optional earlier external report ID in this project"},
+        notes=("Supply path or markdown. Store exact bytes privately. Repeated content reuses the project receipt, and a distinct origin adds one association. The report index has no effect on findings, coverage or finalization.",)),
+    "report.external_list": _entry(fields={**PAGINATION, "status": "optional active | withdrawn | superseded"},
+        notes=("Page the private project's external report index. Output contains receipt metadata and revision links.",)),
+    "report.external_withdraw": _entry(("report_id", "reason"), fields={"reason": "unsupported_claim | privacy | incorrect_attribution | author_withdrawn"},
+        notes=("Record an external report withdrawal and retain its original source hash and history.",)),
     "report.artifact": _entry(("handle",), {
         "offset": "nonnegative UTF-8 character offset; default 0",
         "limit": "integer 1..8000 characters; default 4000",
@@ -387,8 +438,10 @@ V2_GROUPS = {
                  "transport.preflight", "transport.capture", "provider.job_prepare", "provider.job_run",
                  "provider.job_inspect", "provider.job_reconcile", "execution.reconcile"],
     "awa_review": ["review.evidence", "review.finding", "review.bind", "review.disposition", "plan.review_batch"],
-    "awa_report": ["report.matrix", "report.build", "report.compare", "report.artifact"],
+    "awa_report": ["report.matrix", "report.build", "report.compare", "report.artifact", "report.claim_check",
+                   "report.external_import", "report.external_list", "report.external_withdraw"],
     "awa_admin": ["project.create", "project.list", "project.status", "project.update", "project.workbench",
+                  "project.derive", "host.status", "assessment.bootstrap", "assessment.phase_status",
                   "engagement.directive", "project.migrate", "project.rollback", "project.projection",
                   "identity.actor", "identity.session", "identity.verify", "identity.resource",
                   "environment_probe", "environment_connect", "environment_verify", "environment_disconnect",
@@ -435,7 +488,7 @@ V2_CONTRACTS = {
     "test.run_browser": _entry(fields={"campaign_id": "optional active campaign ID", "mode": "xss_evaluate for an application-triggered runtime check", "consumer_url": "real consumer page", "marker": "application-triggered marker", "attack_visit_id": "saved attack visit", "normal_visit_id": "saved normal visit", "writer_attack_evidence_id": "writer attack capture", "writer_normal_evidence_id": "writer normal capture"}, notes=("Imported MCP output never replaces authenticated typed closure; only application-triggered dialogs count.",)),
     "test.run_scenario": _entry(fields={"campaign_id": "optional active campaign ID", "scenario": "bounded scenario object; use existing scenario.run schema"}, notes=("Delegates one bounded scenario execution and preserves evidence; state conclusions still need a typed oracle/readback.",)),
     "test.run_external": _entry(fields={"campaign_id": "optional active campaign ID", "adapter": "sqlmap | yakit read-only profile", "operation_id": "exact operation", "effect": "read_only for the supported adapter profiles"}, notes=("Adapter output stays unverified candidate material.",)),
-    "test.record_external": _entry(("campaign_id", "hypothesis_id", "path"), {"path": "local JSON receipt under 1 MiB", "provider": "source label"}, notes=("Stores unverified external provenance only; never a finding.",)),
+    "test.record_external": _entry(("campaign_id", "hypothesis_id", "path"), {"path": "local UTF-8 JSON object up to 1 MiB", "provider": "source label"}, notes=("Stores unverified external provenance. A repeated campaign, hypothesis, provider and normalized JSON reuses the run. source_sha256 fingerprints the exact submitted bytes.",)),
     "test.inspect": _entry(fields={"run_id": "durable run ID", "recipe_id": "frozen recipe ID"}, notes=("Returns public recipe capsule or durable run facts; private request manifests stay protected.",)),
     "test.fixture_create": _entry(("operation_id", "owner_actor_id", "resource_id", "initial_evidence_id", "state_selector"), {
         "readback_operation_id": "optional dedicated GET/HEAD state operation; defaults to operation_id",
@@ -476,20 +529,25 @@ V2_CONTRACTS = {
         "limit": "integer 1..8000 characters; default 4000",
     }, notes=("Read one immutable, manifest-bound report batch file through an opaque artifact:// handle. The file must remain below the project reports directory, avoid link/reparse traversal, and match its manifest size and SHA-256. The result contains no host path and sends no requests.",)),
 }
+V2_CONTRACTS = {
+    **{name: CONTRACTS[name] for name in V2_ACTIONS if name in CONTRACTS},
+    **V2_CONTRACTS,
+}
 CONTRACTS["report.build"]["fields"].update({"campaign_id": "2.0 campaign ID; defaults to the active campaign in v2 mode"})
+CONTRACTS["report.build"]["notes"].append("For V1 output in the default reports directory, pass report_handle to report.artifact. V2 returns its managed handle in report.")
 ALL_CONTRACTS = {**CONTRACTS, **V2_CONTRACTS}
-for _contract in ALL_CONTRACTS.values():
+for _contract in (*CONTRACTS.values(), *V2_CONTRACTS.values()):
     _contract["fields"].setdefault("required_assessment_mode", "optional transport guard assessment | src; must match immutable stored project mode before any action")
 
 
 
 def action_help(args):
     name = args.get("name")
+    catalog = args.get("catalog", "v1")
+    if catalog not in ("v1", "v2"):
+        raise EngineError("action_catalog", "catalog must be v1 or v2")
+    groups = V2_GROUPS if catalog == "v2" else GROUPS
     if name is None:
-        catalog = args.get("catalog", "v1")
-        if catalog not in {"v1", "v2"}:
-            raise EngineError("action_catalog", "catalog must be v1 or v2")
-        groups = V2_GROUPS if catalog == "v2" else GROUPS
         count = len({action for names in groups.values() for action in names})
         return {"contract_version": 2 if catalog == "v2" else 1, "catalog": catalog,
                 "groups": groups, "action_count": count,
@@ -500,9 +558,13 @@ def action_help(args):
                 "execution": "Help, catalogs and preflight never authorize or execute target requests."}
     if not isinstance(name, str) or name not in ALL_CONTRACTS:
         raise EngineError("action_name", "name must be an exact supported action; omit name for the grouped catalog")
-    entry = ALL_CONTRACTS[name]
-    result = {"contract_version": 2 if name in V2_CONTRACTS else 1, "action": name,
-            "group": next(group for group, names in GROUP_LOOKUP.items() if name in names),
+    selected = V2_CONTRACTS if catalog == "v2" else CONTRACTS
+    group = next((group for group, names in groups.items() if name in names), None)
+    entry = selected.get(name, ALL_CONTRACTS[name])
+    version = (2 if catalog == "v2" else 1) if group else (1 if name in CONTRACTS else 2)
+    result = {"contract_version": version, "action": name, "catalog": catalog,
+            "available_in_catalog": group is not None,
+            "group": group or next(group for group, names in GROUP_LOOKUP.items() if name in names),
             "project_required": name not in NO_PROJECT,
             **{key: value for key, value in entry.items() if value is not None}}
     if name == "assessment.evaluate":

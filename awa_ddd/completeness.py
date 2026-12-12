@@ -946,19 +946,15 @@ def _blindspots(inventory, matrix, project=None):
         add("missing_positive_machine_adapter", "部分类别没有通用正向机器确认适配器", "命令、模板、反序列化和上传类别目前只能在明确假设下有限否定，或由人工复核实际证据；不能靠响应差异或文本描述宣称已执行。", limited, "action.help")
     from . import probe_signals
     probes = probe_signals.summarize(project, inventory) if project is not None else {"by_family": []}
-    # A host shell classified through transport.preflight is explicitly *not*
-    # intercepted. Keep one standing coverage gap so a report can never claim host
-    # execution coverage that the runtime cannot enforce.
-    host_shell = [row for row in inventory.get("runs", [])
-                  if row.get("kind") == "outbound_classification" and row.get("host_guard") != "installed"]
-    if host_shell:
-        rows.append({"code": "host_shell_guard_unavailable", "status": "blocked",
+    if project is not None:
+        from .outbound_policy import host_egress_status
+        egress = host_egress_status()
+        rows.append({"code": egress["coverage_gap"], "status": "blocked",
                      "test_family": None, "operation_ids": [], "input_total": 0,
                      "tested_input_total": 0, "reason_zh":
-                     "宿主 shell 出网只做了静态分类，DSH 未提供稳定的进程执行拦截钩子；"
-                     "通过 pwsh/curl 直接发出的请求不共享 scope、预算或 dispatch 回执，"
-                     "其结果只能作为来源线索，不能构成 typed proof。",
-                     "classification_total": len(host_shell),
+                     "宿主 shell 的网络出口未受引擎控制，带外目标请求数未知。静态命令分类仅记录已提交的命令。",
+                     "out_of_band_requests": egress["out_of_band_requests"],
+                     "classification_total": sum(row.get("kind") == "outbound_classification" for row in inventory.get("runs", [])),
                      "next_action": "plan.audit"})
     for bucket in probes["by_family"]:
         add("unledgered_probe", "已发出的探测没有对应测试义务",

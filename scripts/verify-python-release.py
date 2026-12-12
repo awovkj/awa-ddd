@@ -21,6 +21,9 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from awa_ddd.fingerprint import RUNTIME_RESOURCE_HASHES
+
 FORBIDDEN_PARTS = {
     ".cache", ".env", ".git", ".mypy_cache", ".pytest_cache", ".ruff_cache",
     ".tox", ".venv", "__pycache__", "backup", "backups", "build", "coverage",
@@ -40,26 +43,19 @@ REQUIRED_PACKAGE_FILES = {
     "awa_ddd/provider_discovery.py",
     "awa_ddd/runtime.py",
     "awa_ddd/source_inventory.py",
+    "awa_ddd/lifecycle.py",
+    "awa_ddd/derivation.py",
     "awa_ddd/domain/__init__.py",
     "awa_ddd/execution/__init__.py",
     "awa_ddd/execution/fixture_api.py",
     "awa_ddd/planning/__init__.py",
     "awa_ddd/reporting/__init__.py",
+    "awa_ddd/reporting/external_reports.py",
+    "awa_ddd/report_privacy.py",
+    "awa_ddd/report_artifacts.py",
 }
-RESOURCE_FILES = {
-    "awa_ddd/resources/js_parser/manifest.json":
-        "9cd41e076c3bcf2a4bc61bcfd52130d319b42354232d5d127c98ade42f614686",
-    "awa_ddd/resources/js_parser/parse-js.mjs":
-        "972badd3720729ad0336ab6d610576d2b748a8f38e7ed9c3a9cea4ba1da28210",
-    "awa_ddd/resources/js_parser/vendor/acorn/LICENSE":
-        "76a876cf886ff9be2a8b5e2e86514fed06223c8c9f0c1e9ee9606e93841e00b7",
-    "awa_ddd/resources/js_parser/vendor/acorn/package.json":
-        "04d6fecaafb5e3d20a38fc3b64fed84bb3830a7759a8c00400ebcb87331fec00",
-    "awa_ddd/resources/js_parser/vendor/acorn/dist/acorn.mjs":
-        "76254fc76529713b4dfd2532972d17a991ffd9aafeebb1f977445b5506b9fb0b",
-}
-RESOURCE_ROOT = ROOT / "awa_ddd/resources/js_parser"
-EXPECTED_ACTION_COUNT = 75
+RESOURCE_FILES = {"awa_ddd/" + name: sha for name, sha in RUNTIME_RESOURCE_HASHES.items()}
+RESOURCE_ROOT = ROOT / "awa_ddd/resources"
 PRIVATE_TEST = re.compile(r"(?:^|/)awa_ddd/tests_[^/]*\.py$")
 PACKAGE_ROOT = ROOT / "awa_ddd"
 SDIST_ROOT_FILES = {"LICENSE", "README.md", "pyproject.toml", "setup.py"}
@@ -143,7 +139,7 @@ def expected_package_files():
     for path in RESOURCE_ROOT.rglob("*"):
         if path.is_symlink():
             raise AssertionError("Runtime resource must not be a link: " + str(path))
-        if not path.is_file():
+        if not path.is_file() or path.suffix == ".py" or "__pycache__" in path.parts:
             continue
         relative = path.relative_to(ROOT).as_posix()
         discovered_resources.add(relative)
@@ -366,7 +362,23 @@ def create_venv(path):
     return python
 
 
-def verify_installed(python, artifact, workspace):
+def native_catalogs():
+    script = "import {ACTION_GROUPS,V2_ACTION_GROUPS} from './src/actions.mjs'; console.log(JSON.stringify({v1:ACTION_GROUPS,v2:V2_ACTION_GROUPS}));"
+    return json.loads(run(["node", "--input-type=module", "-e", script]).stdout)
+
+
+def verify_catalog(data, catalogs):
+    for model, key in (("v1", "legacy_groups"), ("v2", "v2_groups")):
+        expected = {group: sorted(actions) for group, actions in catalogs[model].items()}
+        actual = {group: sorted(actions) for group, actions in data[key].items()}
+        if actual != expected:
+            raise AssertionError(f"Installed {model} action groups differ from the host catalog")
+    default = catalogs["v1"]
+    if data["groups"] != data["legacy_groups"] or data["action_count"] != len({a for group in default.values() for a in group}):
+        raise AssertionError("Installed default action.help is incomplete")
+
+
+def verify_installed(python, artifact, workspace, catalogs):
     run([python, "-I", "-m", "pip", "install", "--no-deps", "--no-cache-dir", str(artifact)], timeout=300)
     probe = r"""
 import importlib.metadata
@@ -389,12 +401,10 @@ print(json.dumps({
     "module": str(pathlib.Path(awa_ddd.__file__).resolve()),
     "locations": locations,
     "action_count": catalog["action_count"],
-    "has_ingest": any("tool.tscanplus_ingest" in rows for rows in catalog["groups"].values()),
-    "has_report_artifact": any("report.artifact" in rows for rows in catalog["groups"].values()),
     "core_manifest_sha256": core["sha256"],
     "core_resources": [
         row["path"] for row in core["files"]
-        if row["path"].startswith("awa_ddd/resources/js_parser/")
+        if row["path"].startswith("awa_ddd/resources/") and not row["path"].endswith(".py")
     ],
     "python": sys.version.split()[0],
 }, sort_keys=True))
@@ -403,13 +413,10 @@ print(json.dumps({
     expected = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
     if imported["version"] != expected:
         raise AssertionError("Installed package version does not match package.json")
-    if imported["action_count"] != EXPECTED_ACTION_COUNT or not imported["has_ingest"] \
-            or not imported["has_report_artifact"]:
-        raise AssertionError("Installed action catalog is incomplete")
     if len(imported["locations"]) != 1:
         raise AssertionError("Exactly one awa-ddd distribution must be importable")
     if set(imported.get("core_resources") or []) != set(RESOURCE_FILES):
-        raise AssertionError("Installed core manifest omits or adds JavaScript parser resources")
+        raise AssertionError("Installed core manifest differs from the frozen runtime resource list")
     if not re.fullmatch(r"[a-f0-9]{64}", imported.get("core_manifest_sha256") or ""):
         raise AssertionError("Installed core manifest digest is malformed")
     module_path = Path(imported["module"])
@@ -424,28 +431,43 @@ print(json.dumps({
     console_help = run([console, "--help"], cwd=workspace)
     if "--workspace" not in console_help.stdout:
         raise AssertionError("Installed awa-ddd console entry is not executable")
-    request = json.dumps({"action": "action.help", "args": {}}, separators=(",", ":")) + "\n"
-    result = run([python, "-I", "-m", "awa_ddd", "--workspace", workspace], cwd=workspace, input_text=request)
-    rows = [json.loads(line) for line in result.stdout.splitlines()]
-    if len(rows) != 1 or not rows[0].get("ok"):
-        raise AssertionError("Installed protocol did not return exactly one successful JSON result")
-    help_data = rows[0]["data"]
-    if help_data["action_count"] != EXPECTED_ACTION_COUNT \
-            or "tool.tscanplus_ingest" not in help_data["groups"].get("awa_external", []) \
-            or "report.artifact" not in help_data["groups"].get("awa_report", []):
-        raise AssertionError("Installed action.help is incomplete")
-    console_result = run(
-        [console, "--workspace", workspace],
-        cwd=workspace,
-        input_text=request,
-    )
-    console_rows = [json.loads(line) for line in console_result.stdout.splitlines()]
-    if len(console_rows) != 1 or not console_rows[0].get("ok"):
-        raise AssertionError("Installed console did not return exactly one successful JSON result")
-    console_help_data = console_rows[0]["data"]
-    if console_help_data["action_count"] != EXPECTED_ACTION_COUNT \
-            or "report.artifact" not in console_help_data["groups"].get("awa_report", []):
-        raise AssertionError("Installed console action.help omits report.artifact")
+    module = [python, "-I", "-m", "awa_ddd"]
+
+    def call(action, args, *, command=None):
+        request = json.dumps({"action": action, "args": args}) + "\n"
+        result = run([*(command or module), "--workspace", workspace], cwd=workspace, input_text=request)
+        rows = result.stdout.splitlines()
+        if len(rows) != 1:
+            raise AssertionError(f"Installed {action} emitted an invalid protocol frame")
+        frame = json.loads(rows[0])
+        if frame.get("ok") is not True:
+            raise AssertionError(f"Installed {action} failed")
+        return frame["data"]
+
+    for command in (module, [console]):
+        verify_catalog(call("action.help", {}, command=command), catalogs)
+    bound = {"project_id": "release-probe", "host_session_id": "release-host"}
+    target = "https://fixture.invalid/"
+    created = call("assessment.bootstrap", {**bound, "target": target})
+    resumed = call("assessment.bootstrap", bound)
+    phase = call("assessment.phase_status", bound)
+    if (created["phase"], created["execution_armed"], resumed["idempotent"], phase["revision"]) != ("P0", False, True, 1):
+        raise AssertionError("Installed CLI did not create and resume the same offline lifecycle")
+    child = {**bound, "project_id": "release-child"}
+    derive = {**bound, "child_project_id": child["project_id"], "target": target, "scope": [target],
+              "expected_parent_revision": 1, "reason": "private release fixture"}
+    first = call("project.derive", derive)
+    if call("project.derive", derive) != first or "reason" in first or first["execution_armed"] is not False:
+        raise AssertionError("Installed CLI derivation replay or public reason redaction failed")
+    call("assessment.bootstrap", child)
+    if call("project.status", child)["config"]["allow_mutation"] is not False:
+        raise AssertionError("Installed derived child enabled mutation")
+    if call("host.status", child)["out_of_band_requests"] is not None:
+        raise AssertionError("Installed host status misreported out-of-band request coverage")
+    draft = call("report.build", {**bound, "stage": "draft"})
+    page = call("report.artifact", {**bound, "handle": draft["report_handle"], "limit": 16})
+    if page["sha256"] != draft["report_sha256"] or len(page["content"]) != 16:
+        raise AssertionError("Installed report reader did not verify and return the expected page")
     javascript_probe = workspace / "javascript-import-probe.js"
     javascript_probe.write_text(
         "fetch('https://example.invalid/profile', { method: 'GET' });\n",
@@ -488,6 +510,8 @@ print(json.dumps({
         "module": "venv-site-packages/awa_ddd",
         "one_distribution": True,
         "cli": True,
+        "lifecycle": True,
+        "derivation": True,
         "javascript_ast": True,
         "report_artifact": True,
         "core_manifest_resources": True,
@@ -509,6 +533,7 @@ def main():
     wheel, sdist = wheels[0], sdists[0]
     wheel_check = inspect_wheel(wheel)
     sdist_root, sdist_files, sdist_check = inspect_sdist(sdist)
+    catalogs = native_catalogs()
     validation = ROOT / ".validation"
     validation.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix="python-release-", dir=validation))
@@ -519,7 +544,7 @@ def main():
             workspace = temporary / (label + "-workspace")
             workspace.mkdir()
             python = create_venv(environment)
-            results.append(verify_installed(python, artifact, workspace))
+            results.append(verify_installed(python, artifact, workspace, catalogs))
     finally:
         if args.keep_venvs:
             print("Fresh virtual environments retained at " + str(temporary), file=sys.stderr)
@@ -544,6 +569,8 @@ def main():
         "javascript_ast_fresh_install": True,
         "core_manifest_resources": True,
         "fresh_install": True,
+        "lifecycle_actions": True,
+        "derivation_fresh_install": True,
         "result": "passed",
     }
     print(json.dumps(summary, indent=2, sort_keys=True))

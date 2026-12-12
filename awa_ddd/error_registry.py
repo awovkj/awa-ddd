@@ -20,12 +20,10 @@ def _v2_codes(value: str) -> frozenset[str]:
 
 
 # The three publication partitions are retained separately for auditability.
-# Their raw sizes are 358, 125, and 21; two names occur in more than one
-# partition, so the publication union contains 502 distinct codes.
 _PUBLICATION_S1_ERROR_CODES: Final[frozenset[str]] = _words("""
 access_policy action action_failed action_name action_reference actor_binding actor_changed actor_independence
 actor_subject analyst_evidence analyst_obligation analyst_review anonymous_cookie argument_missing arguments
-assessment_batch assessment_error assessment_not_started assessment_partial auth authorization_proof authorization_response baseline_identity
+assessment_batch assessment_error assessment_model assessment_not_started assessment_partial auth authorization_proof authorization_response baseline_identity
 baseline_invalid basis_missing blocked_reason body body_budget body_file browser_actions browser_arguments
 browser_budget browser_execution_blocked browser_failed browser_import browser_observation browser_redaction_context
 browser_unavailable browser_write_not_authorized budget candidate candidate_closure candidate_dismissed candidate_identity
@@ -36,7 +34,7 @@ evidence_changed evidence_incomplete evidence_missing exclusion family_proof fin
 finalization_stale finding_decision finding_fields finding_immutable finding_lifecycle finding_mode finding_replacement
 finding_class finding_evidence_required finding_severity_cap
 frontier_categories frontier_evidence frontier_pages frontier_review frontier_review_required function_id function_missing
-graphql_binding headers headers_file idempotency_conflict identity_assertion identity_selector_boundary identity_mismatch identity_origin
+graphql_binding headers headers_file host_session_required idempotency_conflict identity_assertion identity_selector_boundary identity_mismatch identity_origin
 identity_response identity_stale identity_unverified immutable_record inconclusive independent_evidence input
 input_adapter_blocked input_ambiguous input_binding input_budget input_selector input_schema_branch invalid_input json_assertion mcp_budget mcp_capability
 mcp_closed mcp_error mcp_io mcp_protocol mcp_schema mcp_timeout media_binding method not_found numeric_invariant
@@ -71,8 +69,8 @@ integration_shape integration_budget integration_schema integration_locator inte
 source_snapshot_conflict source_inventory_budget source_snapshot_changed source_import_mode source_snapshot_binding source_status source_conflict source_snapshot_missing
 provider_source tscanplus_source query_filter expected_revision revision_conflict cursor_stale cursor_invalid
 reviewed_readback reviewed_controls capture_dispatch_context reviewed_proof reviewed_expression reviewed_upload
-reviewed_canary reviewed_reviewer execution_dispatch reviewed_order reviewed_identity reviewed_profile
-reviewed_selector reviewed_receipt reviewed_binding
+ reviewed_canary reviewed_reviewer execution_dispatch reviewed_order reviewed_identity reviewed_profile
+ reviewed_selector reviewed_receipt reviewed_binding exclude_removal_forbidden derived_write_forbidden
 """)
 
 _PUBLICATION_S2_ERROR_CODES: Final[frozenset[str]] = _words("""
@@ -113,7 +111,7 @@ _PUBLICATION_S3_ERROR_CODES: Final[frozenset[str]] = _words("""
 read_only migration_busy migration_snapshot migration_ledger migration_backup migration_material
 migration_mode projection_mode projection_changed projection_identity query_order
 frontier_receipt partial_acceptance reconciliation_context reconciliation_evidence
-report_material report_manifest request_guard request_guard_failed write_out_of_origin
+report_material report_manifest report_privacy report_claim request_guard request_guard_failed write_out_of_origin
 mcp_catalog
 """)
 
@@ -232,6 +230,13 @@ ERROR_DETAIL_FIELDS: Final[frozenset[str]] = frozenset({
     "action",
     "assessment_mode",
     "required_assessment_mode",
+    "phase",
+    "blockers",
+    "transitioned",
+    "execution_armed",
+    "session_binding_status",
+    "next_phase",
+    "history_persisted",
     "decision_id",
     "evidence_ids",
     "next_action",

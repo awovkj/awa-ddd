@@ -66,7 +66,7 @@ _HANDLE_PREFIXES = {
     "fixture": {"FX"},
 }
 _HANDLE_PREFIXES.update({"integration_import": {"IMP"}, "v2_run": {"RUN2"}, "v2_finding": {"FND"},
-                         "review_proof_receipt": {"RPR"}})
+                         "review_proof_receipt": {"RPR"}, "external_report": {"XRP"}})
 _HANDLE_PREFIXES.update({"discovery_source": {"DS"}, "discovery_snapshot": {"DSS"}, "discovery_item": {"DI"}})
 _HANDLE_PREFIXES.update({"storage_migration": {"SMIG"}, "execution_reconciliation": {"REC"},
                          "execution_dispatch": {"DSP"}})
@@ -1154,6 +1154,31 @@ def _schemas():
         "reason_code": _TEXT}
     verification_assurance = {**_fields("runtime_verified analyst_review unverified historical code_hint hint_only other_unverified", _COUNT),
         "hints_count_as_findings": _Rule("false"), "runtime_level_implies_full_coverage": _Rule("false"), "note_zh": _TEXT}
+    egress_status = {
+        "host_guard": _enum("not_installed", "installed"),
+        "coverage_gap": _nullable(_TEXT),
+        "out_of_band_requests": _nullable(_COUNT),
+    }
+    claim_lint = {
+        "ok": _BOOL,
+        "status": _enum("passed", "failed"),
+        "rules_version": _nullable(_TEXT),
+        "stage": _nullable(_TEXT),
+        "scope": _nullable(_TEXT),
+        "checked_claims": _COUNT,
+        "error_count": _COUNT,
+        "draft_and_final_enforced": _BOOL,
+        "executive": _nullable({
+            "ok": _BOOL,
+            "status": _enum("passed", "failed"),
+            "rules_version": _nullable(_TEXT),
+            "stage": _nullable(_TEXT),
+            "scope": _nullable(_TEXT),
+            "checked_claims": _COUNT,
+            "error_count": _COUNT,
+            "draft_and_final_enforced": _BOOL,
+        }),
+    }
     candidate = {**_fields("kind url finalUrl method protocol name reason created_at updated_at source sources hint inputs locator path link"),
         "id": _handle("candidate"), "operation_id": _handle("operation"), "status": _enum("unverified", "linked", "dismissed"),
         "link": {**_fields("input_location input_selector linked_at"), "operation_id": _handle("operation")},
@@ -1230,7 +1255,9 @@ def _schemas():
         **_fields("can_claim_complete automatic_stop_allowed frontier_reviewed external_constraint_verified blocker_facts_verified", _BOOL), "remaining": remaining}
     result = {name: {} for name in ALL_CONTRACTS}
     config = {**_fields("project_id target created_at external_tools"), "scope": _Many(_TEXT), "exclude": _Many(_TEXT),
-              "allow_mutation": _BOOL, "schema_version": _COUNT, "assessment_mode": _enum("assessment", "src")}
+              "exclude_status": _enum("supplied", "unspecified", "legacy_unknown"),
+              "allow_mutation": _BOOL, "schema_version": _COUNT, "assessment_mode": _enum("assessment", "src"),
+              "assessment_model": _enum("v1", "v2")}
     from .security_hypotheses import SECURITY_PROPERTIES, MISSING_CONTEXT_CODES
 
     recon_mode, recon_section = _enum("prepare", "aggregate"), _enum("overview", "technologies", "functions", "clues", "collection", "hypotheses")
@@ -1454,7 +1481,13 @@ def _schemas():
             "work_items": _Many(work), "blocked_sample": _Many(work), "review_followups": _Many(checklist), "browser_testing_summary": browser_counts,
             "queue_policy": _enum("family_round_robin", "coverage_first"), "queue_fairness": _enum("family_and_operation_round_robin"),
             "closure_action": action, "review_followup_action": action, "limitation": _TEXT},
-        "plan.audit": {**common_coverage, **_fields("project_id technical_blindspots note_zh"),
+        "plan.audit": {**common_coverage, **_fields("project_id note_zh"),
+            "technical_blindspots": _Many({"code": _enum("untraced_consumers", "legacy_single_hypothesis",
+                "unplanned_families", "sqlmap_profile_boundaries", "ssrf_observer_reachability", "empty_page_ledger",
+                "write_experiment_prerequisites", "representative_ownership_sampling", "missing_positive_machine_adapter",
+                "host_shell_guard_unavailable", "unledgered_probe"), **_fields("label_zh detail_zh reason_zh"),
+                "affected_operations": _Many(_handle("operation")), "required_action": action, "next_action": action,
+                "status": _enum("blocked"), "classification_total": _COUNT, "out_of_band_requests": _NULLABLE_COUNT}),
             "layers": {"registered": _fields("operations inputs", _COUNT), "observed": _fields("operations http_observations browser_visits", _COUNT),
                        "assessed": _fields("operations valid_decisions current_findings", _COUNT),
                        "security": _fields("operations_complete evaluated_obligations", _COUNT)},
@@ -1549,8 +1582,10 @@ def _schemas():
             "continuation": continuation, "completion_decision": completion_decision,
             "requests_sent": _COUNT, "next_action": action,
         },
-        "report.build": {**_fields("report summary manifest reproduction_dir generated_at"), "stage": _enum("draft", "final"),
+        "report.build": {**_fields("report summary manifest reproduction_dir generated_at"), "report_handle": _ARTIFACT,
+            "stage": _enum("draft", "final"),
             "verification_assurance": verification_assurance,
+            "claim_lint": claim_lint, "egress_status": egress_status,
             "completion": completion, "continuation": continuation, "finalization": finalization, "snapshot": _BOOL,
             "delivery_status": _enum("draft", "final-completed"),
             "report_sha256": _SHA256, "summary_sha256": _SHA256, "manifest_sha256": _SHA256},
@@ -2204,13 +2239,14 @@ def _schemas():
         "hypothesis_id": _handle("hypothesis"),
         "recipe_id": _nullable(_handle("recipe")),
         "schema": _COUNT, "evidence_ids": _Many(_handle("evidence")),
-        "external_receipt": _Closed({**_fields("sha256", _TEXT)}),
+        "external_receipt": _Closed({"sha256": _SHA256}),
         "evaluation": _Closed({**_fields("outcome", _TEXT), "finding_allowed": _BOOL,
                                "limitations": _Many(_TEXT)}),
         "effect": _Closed({**_fields("kind", _TEXT), "unknown": _BOOL, "reconciled": _BOOL}),
     })
     result["test.record_external"] = _Closed({
-        "run": external_run, "usable_for_confirmation": _Rule("false"), "notice": _TEXT,
+        "run": external_run, "reused": _BOOL, "source_sha256": _SHA256,
+        "usable_for_confirmation": _Rule("false"), "notice": _TEXT,
     })
     xss_evaluation = _Closed({
         **_fields("profile proof_scope observation_sha256 reason", _TEXT),
@@ -2290,8 +2326,73 @@ def _schemas():
         "handle": _ARTIFACT, "content": _TEXT_PAGE, "offset": _COUNT,
         "limit": _COUNT, "next_offset": _NULLABLE_COUNT,
         "size_bytes": _COUNT, "sha256": _SHA256, "complete": _BOOL,
-        "media_type": _enum("text/markdown", "application/json"),
+        "media_type": _enum("text/markdown", "application/json", "application/http", "application/xml", "text/plain"),
     })
+    from .reporting.claim_lint import CLAIM_RULESET, CLAIM_TYPES
+    from .reporting.external_reports import SOURCE_VERSION, STATUSES, WITHDRAWAL_REASONS
+    external_id = _handle("external_report")
+    checked_markdown = {
+        "trust": _enum("external_unverified"), "source_sha256": _SHA256, "size_bytes": _COUNT,
+        "claim_check": _Closed({"rules_version": _enum(CLAIM_RULESET), "ok": _BOOL, "error_count": _COUNT,
+            "issues": _Many(_Closed({"claim_type": _enum(*CLAIM_TYPES), "first_line": _COUNT, "count": _COUNT}))}),
+    }
+    external_receipt = _Closed({**checked_markdown, "id": external_id, "project_id": _TEXT,
+        "parser_version": _enum(SOURCE_VERSION), "status": _enum(*STATUSES), "source_count": _COUNT,
+        "supersedes": _nullable(external_id), "superseded_by": external_id,
+        "withdrawal_reason": _enum(*WITHDRAWAL_REASONS), **_fields("imported_at withdrawn_at superseded_at")})
+    result["report.external_import"] = result["report.external_withdraw"] = _Closed({
+        "receipt": external_receipt, "reused": _BOOL, "requests_sent": _Rule("0")})
+    result["report.claim_check"] = _Closed({**checked_markdown, "report_id": external_id,
+        "status": _enum(*STATUSES), "requests_sent": _Rule("0")})
+    result["report.external_list"] = _Closed({"reports": _Many(external_receipt),
+        **_fields("total offset limit", _COUNT), "next_offset": _NULLABLE_COUNT, "requests_sent": _Rule("0")})
+    result.setdefault("project.workbench", {})["host_egress"] = _Closed({
+        "host_guard": _enum("not_installed"), "coverage_gap": _enum("host_shell_guard_unavailable"),
+        "out_of_band_requests": _NULLABLE_COUNT, "catalog_verified": _Rule("false")})
+    lifecycle = _Closed({
+        "project_id": _TEXT,
+        "session_id_sha256": _SHA256,
+        "session_binding_status": _enum("bound"),
+        "phase": _enum("P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"),
+        "revision": _COUNT,
+        "gate_status": _enum("pending", "ready", "blocked"),
+        "blockers": _Many(_TEXT),
+        "scope_policy": _enum("P0_scope_policy"),
+        "created_at": _TEXT,
+        "updated_at": _TEXT,
+        "idempotent": _BOOL,
+        "transitioned": _BOOL,
+        "next_phase": _nullable(_enum("P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8")),
+        "requests_sent": _Rule("0"),
+        "requests_replayed": _Rule("0"),
+        "execution_armed": _Rule("false"),
+        "next_action": action,
+    })
+    result["assessment.bootstrap"] = {key: value for key, value in lifecycle.fields.items()
+                                      if key != "next_phase"}
+    result["assessment.phase_status"] = lifecycle
+    result["project.derive"] = _Closed({
+        "schema": _enum("awa-project-derive/v1"),
+        "project_id": _TEXT,
+        "parent_project_id": _TEXT,
+        "child_project_id": _TEXT,
+        "parent_revision": _COUNT,
+        "config_sha256": _SHA256,
+        "created_at": _TEXT,
+        "requests_sent": _Rule("0"),
+        "requests_replayed": _Rule("0"),
+        "execution_armed": _Rule("false"),
+        "next_action": action,
+    })
+    result["host.status"] = _Closed({
+        "project_id": _TEXT,
+        "host_guard": _enum("not_installed"),
+        "coverage_gap": _enum("host_shell_guard_unavailable"),
+        "out_of_band_requests": _nullable(_COUNT),
+        "catalog_verified": _Rule("false"),
+    })
+    result["project.workbench"]["external_reports"] = _Closed({"trust": _enum("external_unverified"),
+        "counts": _Closed(dict.fromkeys(STATUSES, _COUNT)), "index_sha256": _SHA256})
     report_v2 = _Closed({
         "report": _ARTIFACT, "matrix": _ARTIFACT, "manifest": _ARTIFACT,
         "report_sha256": _SHA256, "matrix_sha256": _SHA256, "manifest_sha256": _SHA256,
@@ -2350,6 +2451,10 @@ def _schemas():
     error_details.update({**_fields("field step_id reason locator", _TEXT), "missing": _Rule("text_or_string_list"),
         "missing_prerequisites": _Many(_TEXT), "action": action,
         "assessment_mode": config["assessment_mode"], "required_assessment_mode": config["assessment_mode"],
+        "phase": _enum("P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"),
+        "next_phase": _nullable(_enum("P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8")),
+        "blockers": _Many(_TEXT), "transitioned": _BOOL, "execution_armed": _Rule("false"),
+        "session_binding_status": _enum("bound"),
         "decision_id": proof_handle, "evidence_ids": _Many(_handle("evidence")),
         "next_action": action, "help_action": action, "help_input": {"name": action}, "continuation": continuation,
         "test_family": family, "framing_issue": _enum("utf8_bom", "invalid_multipart"),
@@ -2380,7 +2485,7 @@ def _schemas():
         "planned_requests": _COUNT, "planned_writes": _COUNT, "remote_may_continue": _BOOL,
         "session_id": _nullable(_handle("session")), "unknown_fields": _Many(_TEXT),
         "unsupported_fields": _Many(_TEXT), "supported_fields": _Many(_TEXT),
-        "scope_changed": _BOOL,
+        "scope_changed": _BOOL, "history_persisted": _BOOL,
         "excluded_by_directive": _BOOL, "directive_id": _TEXT, "manifest_id": _TEXT,
         "discovery_epoch": _COUNT, "job_id": _TEXT, "profile_id": _TEXT,
         "provider": _TEXT, "namespace": _TEXT, "instance": _TEXT,
@@ -2511,6 +2616,8 @@ def publish_report_summary(project, summary, *, extra_secrets=(), files=None):
     reproduction = {identity: detail for identity in details or {} if context.bound_handle("finding", identity)}
     schema = {**_ACTION_SCHEMAS["report.build"], "format_version": _COUNT, "language": _enum("zh-CN"),
               "project_id": _TEXT, "generated_at": _TEXT, "scope": {"target": _TEXT, "scope": _Many(_TEXT), "exclude": _Many(_TEXT)},
+              "egress_status": _ACTION_SCHEMAS["report.build"]["egress_status"],
+              "claim_lint": _ACTION_SCHEMAS["report.build"]["claim_lint"],
               "coverage": coverage, "finding_groups": group, "operation_metadata": _Many(_ACTION_SCHEMAS["surface.register"]),
               "verification_assurance": _ACTION_SCHEMAS["report.build"]["verification_assurance"],
               "unverified_candidates": _COUNT, "browser_coverage": _ACTION_SCHEMAS["page.coverage"],
@@ -2773,7 +2880,8 @@ OFFLINE_MUTATIONS = frozenset({"project.update", "project.import_pentest", "surf
     "surface.declare_consumer", "identity.actor", "identity.session", "identity.resource", "browser.import_mcp", "page.register",
     "page.adopt", "page.function", "page.mark", "plan.build", "plan.disposition", "plan.checkpoint", "plan.review", "plan.finalize",
     "candidate.link", "candidate.dismiss", "candidate.reopen", "run.recover", "assessment.evaluate", "finding.record", "finding.bind", "finding.update",
-    "integration.import", "tool.tscanplus_ingest", "plan.review_batch", "engagement.directive",
+    "integration.import", "report.external_import", "report.external_withdraw", "test.record_external",
+    "tool.tscanplus_ingest", "plan.review_batch", "engagement.directive",
     "recon.manifest", "provider.job_prepare", "provider.job_run", "provider.job_reconcile",
     "transport.preflight", "transport.capture", "environment_probe", "environment_connect",
     "environment_verify", "environment_disconnect"})

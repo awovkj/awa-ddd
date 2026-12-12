@@ -1,18 +1,18 @@
 # awa-ddd
 
-本工作区的 2.5.1 **候选版本**是 DeepSeek Harness（dsh）的原生、证据驱动安全评估插件。它将攻击面宇宙、假设、冻结测试配方、durable 执行、证据与多维覆盖存入本地 SQLite。默认 `assessmentModel:v1` 提供 10 组、90 个动作；`assessmentModel:v2` 注册 6 组、含 Campaign/技术包/受控 Provider/环境动作，以“Universe → Hypothesis → TestRecipe → TestRun → Finding/CoverageClaim”驱动下一轮测试。模型沿用 dsh 运行时，不另接模型供应商。
+本工作区的 2.5.1 **候选版本**是 DeepSeek Harness（dsh）的原生、证据驱动安全评估插件。它将攻击面宇宙、假设、冻结测试配方、durable 执行、证据与多维覆盖存入本地 SQLite。默认 `assessmentModel:v1` 提供 10 组、98 个动作。`assessmentModel:v2` 注册 6 组、76 个动作，覆盖 Campaign、技术包、受控 Provider 与环境管理。两目录共享 45 个动作，并集 129 个。模型沿用 dsh 运行时。
 
 2.5.0 按 [优化升级方案](docs/OPTIMIZATION-UPGRADE-20261129.md) 落地技术包、受控 Provider 与证据闭环：版本化 `EngagementDirective`（objective 与用户排除）、`DiscoveryManifest` 九类 facet/七波次/`ReconCompletenessGate`/`discovery_epoch` 与 capture-once、reviewed `TechniquePack`（33 项技术 + Evidence Card + FeatureObservation 路由）、`ProviderJob`/`ManagedTransport` 的预算/范围/远端未知语义、`EnvironmentSession` 四层证据、FindingChain 与 draft/final claim lint。同时修复 severity cap、inconclusive 口径、外部回执归属、交换复核、Campaign active 查询与 cursor CAS、`project.update` 静默 no-op，并新增访问控制三身份 Recipe、`plan.review_batch`、`project.workbench`。**主动 Provider、真实 OpenVPN 与宿主 shell 出站钩子仍未启用**，缺口见 [2.5.0 说明](docs/UPGRADE-20261129-TECHNIQUE-PROVIDER.md#5-仍未闭合的缺口明确保留)。
 
 2.4.0 针对证明与执行完整性完成专项加固：离线 verify 必须绑定原始 run/step/control/evidence，fixture 使用跨进程 CAS/fence 和真实读回，新增 6 个证据驱动 fixture 动作及公开 `campaign.review_frontier`；Campaign 使用原始 revision 防双交付，Universe 增量推进使旧完成授权失效，迁移支持原子 apply 与 rollback→reapply。自动写配方只派发单次攻击写，其余控制明确未观察。浏览器写默认关闭，外部工具仅接受管理员固定路径/摘要，TscanPlus 缺终态保持 unknown。公开响应查询/覆盖变量按组件编码，仓库不再跟踪评估 session、靶场和报告工件。详见 [2.4.0 加固说明](docs/UPGRADE-20261122-HARDENING.md)。
 
-2.3.0 候选版本在既有固定 SRC 模式与版本化交换契约上，新增不可变多来源账本和预览/分批交接、TscanPlus 已有结果只读接入、可靠 IPC 派发回执、Campaign 隔离与执行预算、合法适用性/复核凭据、运行源码指纹和受控报告发布。外部命中仍只成候选，未知写入不会自动重放。Node 与 Python 源码中的版本字段均为 2.3.0；发行采用条件是冻结后构建、fresh install 和 pack 记录通过，并与当前源码及归档字节一致。详见 [优化与渐进重构方案](docs/REFACTOR-PLAN-20261121.md)、[来源账本升级说明](docs/UPGRADE-20261121-SOURCE-LEDGER.md)、[SRC 模式](docs/SRC-MODE.md) 与 [内置评估和兼容交换](docs/INTEGRATION-DSH-PURGE.md)。
+**历史版本 2.3.0** 在既有固定 SRC 模式与版本化交换契约上，新增不可变多来源账本和预览/分批交接、TscanPlus 已有结果只读接入、可靠 IPC 派发回执、Campaign 隔离与执行预算、合法适用性/复核凭据、运行源码指纹和受控报告发布。外部命中仍只成候选，未知写入不会自动重放。该历史记录当时要求 Node 与 Python 源码版本一致，并在冻结后完成构建、fresh install 和 pack 记录。当前工作树对应 2.5.1，版本与本轮发行证据以文末记录为准。详见 [优化与渐进重构方案](docs/REFACTOR-PLAN-20261121.md)、[来源账本升级说明](docs/UPGRADE-20261121-SOURCE-LEDGER.md)、[SRC 模式](docs/SRC-MODE.md) 与 [内置评估和兼容交换](docs/INTEGRATION-DSH-PURGE.md)。
 
-2.3.0 的 2026-11-22 历史验证记录为 Python unittest **1,708 tests，OK，skipped=1**（Windows 不适用的 POSIX FIFO）。2,000 operations / 20,000 evidence / 500 pages、每个 warm 查询 25 次的规模夹具通过，status/next/compact next/audit 的 p95 为 **114–132 ms**；强投影重建单次 **32.0 s**。普通 warm 页仍核对全部 20,000 份材料的 metadata，强完成/证明校验仍为全局。`npm.cmd run check` 全量与发行检查采用冻结源码、文档、runner 和日志均绑定的本次记录。详细条件、证据路径和发行采用规则见 [验证状态](docs/UPGRADE-20261121-SOURCE-LEDGER.md#验证状态)；只有本次 `final-validation.json` 为 passed 且源码/归档哈希一致时，才能采用其对应发行物。
+**历史版本 2.3.0** 的 2026-11-22 验证记录为 Python unittest **1,708 tests，OK，skipped=1**（Windows 不适用的 POSIX FIFO）。2,000 operations / 20,000 evidence / 500 pages、每个 warm 查询 25 次的规模夹具通过，status/next/compact next/audit 的 p95 为 **114–132 ms**；强投影重建单次 **32.0 s**。普通 warm 页仍核对全部 20,000 份材料的 metadata，强完成/证明校验仍为全局。`npm.cmd run check` 全量与发行检查采用冻结源码、文档、runner 和日志均绑定的本次记录。详细条件、证据路径和发行采用规则见 [验证状态](docs/UPGRADE-20261121-SOURCE-LEDGER.md#验证状态)；只有本次 `final-validation.json` 为 passed 且源码/归档哈希一致时，才能采用其对应发行物。
 
-2026-11-21 的 2.3.0 重构还加入不可变来源快照、`surface.import` 预览与分批应用、只读 `surface.sources`、Actuator mappings 导入，以及主状态中的已知来源登记差集。完整方向见 [优化与渐进重构方案](docs/REFACTOR-PLAN-20261121.md)，实现范围、兼容变化与验证见 [来源账本升级说明](docs/UPGRADE-20261121-SOURCE-LEDGER.md)。
+2026-11-21 的**历史版本 2.3.0** 重构还加入不可变来源快照、`surface.import` 预览与分批应用、只读 `surface.sources`、Actuator mappings 导入，以及主状态中的已知来源登记差集。完整方向见 [优化与渐进重构方案](docs/REFACTOR-PLAN-20261121.md)，实现范围、兼容变化与验证见 [来源账本升级说明](docs/UPGRADE-20261121-SOURCE-LEDGER.md)。
 
-**dsh-purge 1.8.0 内嵌的仍是 awa-ddd 2.2.0 生产评估源码，位于其 `lib/redteam/assessment-engine/`，随自身源码和发行包提供。** 使用 dsh-purge 红队或 SRC 时，直接调用其 `redteam_assessment_status/start/import/run/review` 原生工具及 `redteam_src_report`；引擎从 dsh-purge 自己的安装目录运行，每个 engagement 使用独立的 `<靶标目录>/assessment` 工作区和固定内部 `project_id:assessment`。无需另装 awa-ddd，也无需配置外部包路径、共享工作区或外部项目 binding。独立 awa-ddd 2.4.0 候选源码的工具、SRC 和交换契约继续供独立调用者及旧资料使用。**下游 1.8.0 不会因本工作区升级而自动获得 2.4.0；同步必须由 dsh-purge 维护仓库显式执行并另行验收。**
+**dsh-purge 1.8.0 内嵌的仍是 awa-ddd 2.2.0 生产评估源码，位于其 `lib/redteam/assessment-engine/`，随自身源码和发行包提供。** 使用 dsh-purge 红队或 SRC 时，直接调用其 `redteam_assessment_status/start/import/run/review` 原生工具及 `redteam_src_report`；引擎从 dsh-purge 自己的安装目录运行，每个 engagement 使用独立的 `<靶标目录>/assessment` 工作区和固定内部 `project_id:assessment`。无需另装 awa-ddd，也无需配置外部包路径、共享工作区或外部项目 binding。独立 awa-ddd 的工具、SRC 和交换契约继续供独立调用者及旧资料使用。当前工作树为 2.5.1 候选版本。**下游 1.8.0 不会因本工作区升级而自动获得该版本；同步必须由 dsh-purge 维护仓库显式执行并另行验收。**
 
 dsh-purge 的随包核心保留 MIT 许可、版权和逐文件 SHA-256 来源清单；源码维护仅由维护者在 **dsh-purge 仓库根目录**显式运行 `scripts/sync-assessment-engine.mjs --source PATH`，运行时直接使用已经写入的源码。离线 `--check` 不需要本项目的外部 checkout。独立临时安装验收分别覆盖内置核心、原生生命周期与本项目的交换契约，详见 [维护与验证来源](docs/INTEGRATION-DSH-PURGE.md#源码维护许可与来源)。
 
@@ -40,12 +40,13 @@ dsh-purge 的随包核心保留 MIT 许可、版权和逐文件 SHA-256 来源�
 |---|---|
 | dsh-purge 内置评估 | 1.8.0 从自身随包核心运行红队/SRC 的原生评估工具；每靶标固定内部上下文，保留来源账本、当前机器证明复核与直接证据停止 |
 | 2.0 战役 | `assessmentModel:v2` 六组工具；Campaign 持久目标、Universe 快照、KnownCase 三轨、Hypothesis 稳定键、公平调度、五维覆盖矩阵；`partial_accepted` 与 exhausted authority 分离，保留继续和剩余工作门禁，且不授予停止或最终报告权限 |
-| 原生接入 | 75 个动作与 Python help catalog 一致；精简常驻说明，统一 awa_project action.help 按需查完整契约；UTF-8 stdin、固定 argv、取消与独立截止时间 |
+| 原生接入 | `awa_project` 可查询 98 个 V1 动作，V2 从 `awa_admin` 查询；两目录共享 45 个动作，并集 129 个。Python `action.help` 与宿主目录一致。桥接支持 UTF-8 stdin、固定 argv、取消与独立截止时间 |
 | 信息先行 | surface.recon 统筹当前授权站点、技术/框架提示、页面/API/功能/输入、歧义线索与收集缺口；零目标流量，复用未变化的信息基线并公开变化差量，不冒充全站发现或漏洞证明 |
 | 开局与续接 | progress/frontier 状态幂等交接；同 PR 先取具体 ready/review 小页，真实复核/准备回执后推进游标；raw/CP/队列读取不算闭环，零工具重复通知有界；页内截断须恢复 |
 | 项目与发现 | 多源离线 OpenAPI/JS AST/HAR/ARTEX/SARIF/assessment_hints/Actuator 导入；来源快照与项不可变，预览后按精确快照分批交接，主状态保留已知未登记、历史 pending、冲突及未解析数；JS 消费点与定义/评分保持线索口径 |
 | 参数与调度 | 精确操作/位置/selector/分支/族矩阵；优先保留任务动作、前提与完整控制 ID；主任务和参数页独立恢复，参数页默认随主页最多 3 条；typed/variant 分开，coverage_first 保留公平性 |
 | 证明准备与绑定 | assessment.prepare 按义务、发现或已有证据复核当前控制与缺字段，零请求、零新判定；finding.bind 校验真实当前证明后创建替代发现并保留原始证明与生命周期历史 |
+| 阶段元数据 | `assessment.phase_status` 记录并投影调用方声明的阶段、门禁状态、阻塞项和 CAS 修订号；实际执行仍由 scope、SRC、身份、资源与 recipe 门禁独立决定 |
 | 身份与资源 | 服务端主体/角色核验、同 origin 和快照；禁止 subject/tenant/roles 同 Pointer 伪角色，过期有效同代会话只给显式续期候选，live 执行门禁不放宽 |
 | 执行与恢复 | 共用 preflight 门禁；JSON 字段名/Pointer/数组、唯一 form/multipart/Cookie 输入对照；原字节 `body_file`、持久 checkpoint 和失败 run_id；真实 scenario 的读/写/读 `state_transition`；不自动重放 |
 | 浏览器 | 必需 / 明显有益的测试必须调用 Playwright；优先实际宿主 MCP、保留 native 回退；公共运行时材料按凭据上下文脱敏，原证据保留私有；超时保留 run 续接，不重放未知写 |
@@ -83,7 +84,7 @@ dsh-purge 的随包核心保留 MIT 许可、版权和逐文件 SHA-256 来源�
 
 `assessmentMode:src` 用于发现任务；省略时继续默认 assessment。`/src [on|off|status]` 选择本会话的新项目偏好，已持久化项目模式不会随 off 降级。源码/报告维护不因此启动目标测试。SRC 目标执行只允许有界只读 HTTP 与浏览器观察，禁止目标写入、主动外部工具和场景执行；已有直接证据后仅离线复核与报告。
 
-默认评估目录为 `~/.dsh/awa-ddd-data`，位于插件包之外。工具统一接收 action、project_id、input；其余 action 字段（包括 limit/offset）必须放 input。帮助只在 **awa_project** 调用 `action.help`，不要发到其它组；它与 `runtime.probe` 无需 project_id。已有授权评估先看 `project.status` 和信息基线，收集后再 `plan.next`；源码/报告维护不进入目标评估流程。
+默认评估目录为 `~/.dsh/awa-ddd-data`，位于插件包之外。工具统一接收 action、project_id、input。其余 action 字段（包括 limit/offset）放在 input。V1 在 **awa_project** 调用 `action.help`，V2 在 **awa_admin** 调用，可按 `name` 查询具体契约。已有授权评估先看 `project.status` 和信息基线。源码与报告维护可以独立进行。
 
 ## 先统一收集信息
 
@@ -169,6 +170,24 @@ native 不提供上传、任意 evaluate、独立多 context 或下载测试，3
 
 ## 中文可复现报告
 
+### 登记与撤回外部工作稿
+
+V1 和 V2 都通过 `awa_report` 接收外部 Markdown。例如，要登记工作区里的 `drafts/review.md`，使用已建项目的 ID 发起以下调用。
+
+```json
+{"action":"report.external_import","project_id":"assessment","input":{"path":"drafts/review.md"}}
+```
+
+文件须为工作区内的普通 `.md` 或 `.markdown` 文件，使用 UTF-8，最多 1 MiB。也可将文本放在 `input.markdown`，与 `path` 二选一。宿主的 1 MiB 请求上限包含 JSON 封装。接近上限或含敏感样本的文件适合使用 `path`，这样工具调用参数中只出现路径。
+
+回执包含 `receipt.id`、原始字节 SHA-256 和声明检查结果。`report.claim_check` 接受同样的文件或文本，也可按 `report_id` 只读复查已登记版本。诊断提供命中类型、次数和首次行号。同一项目重复登记相同字节会复用回执。外部工作稿始终标记 `external_unverified`，覆盖率和发现状态由项目证据账本决定。
+
+用 `report.external_list` 按 `status`、`offset`、`limit` 查询版本。撤回时向 `report.external_withdraw` 提交 `report_id` 和 `reason`，理由可取 `unsupported_claim`、`privacy`、`incorrect_attribution` 或 `author_withdrawn`。登记修订稿时用 `supersedes` 指向同一项目的旧回执。撤回后，原文仍保存在项目 SQLite 中，数据库及其备份均包含这些私有字节。公开回执仅展示元数据。撤回外部报告只改变报告回执和下一版报告的外部报告摘要。项目中的 Finding、覆盖率、安全义务和最终收尾状态保持原样，仍需按当前证据分别研判。
+
+V2 的 `test.record_external` 用于已有 JSON 工具回执。`source_sha256` 对应实际输入字节，`run.external_receipt.sha256` 对应规范化 JSON。相同 Campaign、假设、来源标签与 JSON 内容会复用原回执；空白、编码签名或换行不同的来源分别记录原始摘要。工作台和后续报告可继续区分外部来源与当前证明。
+
+### 生成 AWA 报告
+
 ```json
 {"action":"plan.audit","project_id":"assessment","input":{"limit":25}}
 ```
@@ -215,7 +234,7 @@ native 不提供上传、任意 evaluate、独立多 context 或下载测试，3
 
 `summary` 仅公开允许表的计数与 `has_assets`，不回显服务器 prompt/hint；`routes` 仅把范围内建议归档为未验证候选，不执行建议工具。其 `limit` 是本地导入/展示预算，不是远端分页参数。随后使用 `candidate.list` / `candidate.inspect`、返回的 `run_id` 与 `tool.inspect` / `tool.artifact` 复核。准确字段和表名用 `action.help` 查询；原始结果只留在项目私有材料，artifact 先脱敏后分页。TscanPlus 的成功、POC 告警、空结果、局部截断均不会关闭安全义务。
 
-2026-11-21 的在线元数据探测记录了 TscanPlus 3.5.8、43 个远端 catalog 工具，scanner tools 调用数与目标请求数均为 0；AWA V1 自身为 75 个动作，两个计数不可混用。保存的目录不是当前服务可用性或结果 API 验收证明。URL/IP 扫描、POC、爆破、AK/JWT、多模块联动和 route 自动执行不在本版白名单。远端超时/断连和缺页保留未决，不能自动重放或声称服务端已停止。详见 [TSCANPLUS.md](docs/TSCANPLUS.md)。
+2026-11-21 的在线元数据探测记录了 TscanPlus 3.5.8、43 个远端 catalog 工具，scanner tools 调用数与目标请求数均为 0；当时 AWA V1 自身为 75 个动作，两个计数不可混用。当前工作树为 V1 98 个、V2 76 个，共享 45 个，并集 129 个动作。保存的目录不是当前服务可用性或结果 API 验收证明。URL/IP 扫描、POC、爆破、AK/JWT、多模块联动和 route 自动执行不在本版白名单。远端超时/断连和缺页保留未决，不能自动重放或声称服务端已停止。详见 [TSCANPLUS.md](docs/TSCANPLUS.md)。
 
 ## PowerShell 与 WSL
 
@@ -240,7 +259,7 @@ Kali 可选配置：
     timeoutMs: 120000
 ```
 
-仓库只保留 WSL 适配代码、历史结构化记录和测试边界；**本轮 2.5.0 最终验收没有重跑真实 Kali WSL2、真实 DSH 桌面或其它操作系统**。历史记录中的 Python、sqlmap 或工具目录结果不能作为当前主机 fresh clone 的通行证。nmap、nuclei、nikto、ffuf 等没有通用执行适配，目录探测不算“已接入扫描”；缺依赖时也不能把 WSL JS AST、浏览器或 Yakit 能力说成可用。需要浏览器时使用满足依赖并经当前环境核验的 native 后端或实际 MCP 输出。
+仓库只保留 WSL 适配代码、历史结构化记录和测试边界；**本轮 2.5.1 离线验收没有重跑真实 Kali WSL2、真实 DSH 桌面或其它操作系统**。历史记录中的 Python、sqlmap 或工具目录结果不能作为当前主机 fresh clone 的通行证。nmap、nuclei、nikto、ffuf 等没有通用执行适配，目录探测不算“已接入扫描”；缺依赖时也不能把 WSL JS AST、浏览器或 Yakit 能力说成可用。需要浏览器时使用满足依赖并经当前环境核验的 native 后端或实际 MCP 输出。真实 Desktop、WSL、browser 与外部 provider 集成尚未验收；宿主 shell 和网络出口也未由本插件强制拦截，`host.status` 中的 `out_of_band_requests:null` 只表示账本未知。
 
 WSL 不自动把 Windows `127.0.0.1` 改成网关，不能据此绕开 scope；Windows/WSL 项目目录应隔离，勿跨 OS 并发打开同一 SQLite。详见 [编码与 WSL 工作流](docs/WINDOWS_WSL.md)。
 
@@ -265,7 +284,7 @@ npm run pack:check
 
 Windows PowerShell 可将 `npm` 换为 `npm.cmd`。以上检查在源码或打包文档变化后应重新运行。`pack:check` 会在已忽略的 `.validation` 目录内生成和提取本轮包，并写入 `.validation/package-check.json`。只有 `schema_version:1`、`result:passed`、`record_finalized:true`、`source_frozen:true`、`archive_membership_exact:true`、`final_packlist_unique:true`，且 `git_head`、`release_source_fingerprint` 完整，`.validation/package-check.lock` 与 `.validation/package-check.running.json` 均不存在时，才能采用该记录。旧 `commit_status` 仅表示验证记录落盘，不是 Git commit 或签名。归档保存在 `.validation/archives/<run_id>/`，从记录的 `archive_path` 取得实际包，并核对 `archive_sha256` 和当前源码摘要；安装核对示例见 [宿主契约](docs/HOST_CONTRACT.md#build-test-and-installation)。
 
-安装时只能使用 production freeze 后本次生成的、已验证的包，再由用户在选择的 dsh profile 中安装并重载；awa-ddd 不自动改写桌面配置或存量评估库。当前代码提供 90 个 V1 动作，Playwright/TscanPlus 保留既有授权与证明边界。本机历史备份、验收 fixture、日志和 tarball 不属于源码发行或 fresh clone 的运行/验证依赖；历史验收说明也不等于当前检查通过。
+安装时使用 production freeze 后本次生成并验证的包，再由用户在选择的 dsh profile 中安装并重载。当前动作目录可通过 `action.help` 查询。桌面配置与存量评估库由用户管理。本机历史备份、验收 fixture、日志和 tarball 独立于源码发行；构建验收以本次记录为准。
 
 需要手工 `npm pack` 时先完成上述验证，再把输出放入已忽略的 `dist` 新目录：
 

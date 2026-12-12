@@ -158,6 +158,8 @@ class ReportArtifactSecurityTests(unittest.TestCase):
             self.project,
             {"handle": "artifact://reports/" + batch + "/manifest.json"},
         )
+        self._assert_code("report_material", read_report_artifact, self.project,
+                          {"handle": "artifact://reports/" + batch + "/report.md"})
 
         unsafe = "20261122T010207Z-abcdef123456"
         directory, _ = self._write_batch(
@@ -178,6 +180,13 @@ class ReportArtifactSecurityTests(unittest.TestCase):
             self.project,
             {"handle": "artifact://reports/" + unsafe + "/manifest.json"},
         )
+
+    def test_private_value_after_first_page_blocks_even_a_legacy_report(self):
+        batch = "20261211T010208Z-abcdef123456"
+        self._write_batch(batch, {"report.md": b"public heading\n" + b"." * 500 + b"\nprivate@example.invalid"}, embedded=False)
+        with self.assertRaises(EngineError) as error:
+            read_report_artifact(self.project, {"handle": "artifact://reports/" + batch + "/report.md", "limit": 8})
+        self.assertNotIn("private@example.invalid", str(error.exception) + str(error.exception.details))
 
     def test_report_pages_preserve_character_offsets_and_digest(self):
         batch = "20261122T010208Z-abcdef123456"

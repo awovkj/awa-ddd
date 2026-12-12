@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import hashlib
 import json
 import threading
 import unittest
@@ -177,6 +178,50 @@ class ExternalProviderScopeTests(unittest.TestCase):
                     self.project, self._args(self.campaign_b, self.hypothesis_b["id"]))
         self.assertEqual("injected_run_failure", caught.exception.code)
         self._assert_no_external_commit()
+
+    def test_parallel_reimports_and_formatting_changes_preserve_one_unverified_run(self):
+        args = {**self._args(self.campaign_b, self.hypothesis_b["id"]), "project_id": self.project.project_id}
+        original = self.receipt.read_bytes()
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(lambda _: fx.dispatch(self.root, "test.record_external", args), range(3)))
+        self.assertEqual(1, sum(not row["reused"] for row in results))
+        self.assertEqual({hashlib.sha256(original).hexdigest()}, {row["source_sha256"] for row in results})
+        self.assertNotIn(str(self.receipt), json.dumps(results))
+        self.receipt.write_bytes(b'\xef\xbb\xbf' + original + b'\r\n')
+        repeated = fx.dispatch(self.root, "test.record_external", args)
+        self.assertTrue(repeated["reused"])
+        self.assertEqual(results[0]["run"]["id"], repeated["run"]["id"])
+        self.assertNotEqual(results[0]["source_sha256"], repeated["source_sha256"])
+        self.assertEqual(2, len(self.project.list("external_result_source")))
+        self.assertFalse(repeated["usable_for_confirmation"])
+        other = fx.dispatch(self.root, "test.record_external", {**args, "provider": "other-local-source"})
+        self.assertNotEqual(repeated["run"]["id"], other["run"]["id"])
+        self.assertEqual(1, len(list((self.project.base / "evidence").glob("EXT-*.json"))))
+
+    def test_previous_content_keyed_run_is_reused_only_with_its_original_association(self):
+        args = self._args(self.campaign_b, self.hypothesis_b["id"])
+        first = external_provider.record(self.project, args)["run"]
+        legacy = {**first, "id": "RUN2-EXT-" + first["external_receipt"]["sha256"][:24]}
+        with self.project.transaction():
+            self.project.connection.execute("DELETE FROM entities WHERE kind='v2_run' AND id=?", (first["id"],))
+            self.repository.add("run", legacy, create_only=True)
+        self.assertEqual(legacy["id"], external_provider.record(self.project, args)["run"]["id"])
+        other = external_provider.record(self.project, {**args, "provider": "another"})
+        self.assertNotEqual(legacy["id"], other["run"]["id"])
+        material = self.project.base / legacy["external_receipt"]["artifact_path"]
+        material.write_bytes(b"{}")
+        with self.assertRaises(EngineError) as invalid:
+            external_provider.record(self.project, args)
+        self.assertEqual("evidence_changed", invalid.exception.code)
+
+    def test_retry_after_unpublished_receipt_recovers_the_verified_artifact(self):
+        args = {**self._args(self.campaign_b, self.hypothesis_b["id"]), "project_id": self.project.project_id}
+        with patch("awa_ddd.publication.publish", side_effect=ValueError("fixture")), self.assertRaises(EngineError):
+            fx.dispatch(self.root, "test.record_external", args)
+        self.assertFalse(self.project.list("v2_run"))
+        self.assertFalse(self.project.list("external_result_source"))
+        self.assertFalse(fx.dispatch(self.root, "test.record_external", args)["reused"])
+        self.assertEqual(1, len(self.project.list("v2_run")))
 
 
 class ManagedExchangeProofTests(unittest.TestCase):

@@ -209,6 +209,12 @@ def evaluate_url(url, *, scope, exclude=(), method="GET", host_guard="not_instal
                     host_guard=host_guard, requests_sent=0)
 
 
+def host_egress_status():
+    """Describe the installed host boundary independently of command history."""
+    return {"host_guard": "not_installed", "coverage_gap": "host_shell_guard_unavailable",
+            "out_of_band_requests": None, "catalog_verified": False}
+
+
 def policy_document():
     """Stable public description for help and report coverage."""
     return {
@@ -217,7 +223,7 @@ def policy_document():
         "local_file_reads_allowed": True,
         "global_hosts_dns_proxy_mutation": "denied",
         "encoded_or_indirect_execution": "review_or_block",
-        "host_hook": "not_installed",
+        "host_hook": host_egress_status()["host_guard"],
         "coverage_note": "This classifier does not intercept an arbitrary host shell. Without a real host hook, reports must retain host_shell_guard_unavailable and cannot claim that every script-originated request was controlled.",
         "requests_sent": 0,
     }
